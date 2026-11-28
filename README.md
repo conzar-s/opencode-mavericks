@@ -1,76 +1,18 @@
-# opencode-legacy
+# opencode-legacy - a self-contained compatibility rewrite of OpenCode TUI for older Macs
 
-A self-contained compatibility rewrite of **OpenCode v2** for **macOS 10.14
-Mojave** on **Penryn-class Intel CPUs**. It was built and certified on a
-**2008 MacBook Pro** (Core 2 Duo T9300: SSE4.1, but no SSE4.2, AVX, AVX2,
-AVX-512, AES-NI or SHA-NI).
+The goal of this project is to bring opencode to older machines. It lowers the floor for minimum OS from macOS Ventura (13.0) to Mojave (10.14). 
+It also removes the requirement for the host CPU to have AVX and SSE4.1+. 
 
-The executable keeps the upstream name `opencode` so it stays easy to invoke.
-The TUI identifies the build as **opencode-legacy** on its home screen and in
-its debug dialog.
+It has been tested on a 2008 17" MacBook Pro running the latest version of Mojave with dosdude1's patcher. 
 
 The deliverable is one file: `dist/opencode-darwin-x64-baseline/bin/opencode`.
 It embeds a patched, source-built Bun runtime, all native payloads, and a
 Mojave-compatible SQLite. No Homebrew, npm install, separate dylibs or SDK is
 needed on the target.
 
-> v1 of this port was abandoned because it carried remote-code-execution
-> vulnerabilities. Everything here targets v2 (upstream `2.0.21`, pinned at
-> `7e42a897bc6dbbba580392d779e47137038bcafb`).
-
-## Status
-
-The SQLite/ISA build preceding the rename was **certified on real hardware**
-on the 2008 MacBook Pro (macOS 10.14.6, Darwin 18.7.0): `GET /api/fs/list`
-returned HTTP 200, the TUI painted a complete frame through a real pty, all 12
-scripted checks passed, and a real message sent through the hosted gateway.
-
-**The current `opencode-legacy` binary is NOT yet certified on target.** Changing
-the TUI to display the new name and credit necessarily changed the executable,
-so the earlier hardware result applies to the previous hash only. The renamed
-binary passes every local gate (G1-G7) and renders the new branding in a local
-pty test; run `./post-cert-test.sh ./opencode` and `./tui-test.sh ./opencode`
-from the kit on the 2008 MacBook Pro before treating it as certified.
-
-Not claimed as tested: the parcel watcher's native binding (its failure mode is
-silent — file changes may not be noticed in a live session) and spawning with a
-working directory (needs a model/tool call).
-
-## Why a special build is needed
-
-Four independent upstream defaults break on this hardware:
-
-1. **Deployment targets.** The npm native payloads declare `minos` 13.0 or
-   10.15; dyld on 10.14 refuses to load them. They are rebuilt or retagged to
-   10.14.
-2. **Instruction set.** Several dependencies compile SSE4.2/AVX/AVX-512/SHA-NI
-   instructions with no runtime dispatch. On a Penryn CPU these raise `SIGILL`.
-   The Bun runtime is rebuilt with a Penryn floor, and every payload is
-   censused for instructions above that floor.
-3. **libSystem symbols.** Hard references to `__ulock_wait2` and
-   `posix_spawn_file_actions_addchdir_np` do not exist before macOS 11; dyld
-   refuses to launch the process. Bun resolves both at runtime with fallbacks.
-4. **SQLite skew.** macOS Bun is built with `LAZY_LOAD_SQLITE=1`, so it dlopens
-   the system SQLite. Mojave ships 3.24, which rejects the `RETURNING` syntax
-   used by v2's `/api/fs/list` (added in SQLite 3.35). A Mojave-built SQLite
-   3.53.4 is embedded and selected before any connection opens.
-
-A fifth issue is a packaging detail: without stamping `OPENCODE_VERSION`, the
-v2 build ships a `0.0.0-v2-<timestamp>` preview that the hosted gateway rejects
-with "OpenCode 1.18.0 or newer is required to use the free tier". The build
-stamps the real `package.json` version.
-
 ## Installing the binary
 
-Copy the single binary wherever `opencode` already resolves on your machine
-(for example `/usr/local/bin/opencode`, or `~/.opencode/bin/opencode` with that
-directory first in `PATH`), then verify:
-
-```sh
-which -a opencode
-opencode --version                    # opencode v2.0.21
-shasum -a 256 "$(which opencode)"     # 4c651e0400a4a5810aa22cb1af50f755b1caa79765aaa84cb1e96d56537ccc86
-```
+Copy the single binary to `/usr/local/bin/opencode` and make sure its in your PATH. 
 
 Disable auto-update so a future upstream release cannot replace the port with
 a binary that will not run on 10.14. Add `"update": "disable"` to
@@ -228,7 +170,8 @@ The embedded Bun is a source-built `1.4.3-canary.1+26e7a4b36` with SHA-256
 
 ## Credits
 
-Compatability rewrite by SaraPPC (sarascafe.lenowo.org).
+OpenCode originally by [Anomaly](https://github.com/anomalyco).
+Compatability rewrite by [SaraPPC](sarascafe.lenowo.org).
 
 ## Upstream
 
