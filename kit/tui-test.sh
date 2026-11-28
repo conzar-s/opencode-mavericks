@@ -1,15 +1,15 @@
 #!/bin/sh
-# tui-test.sh -- two independent checks of the surfaces that failed on 10.14.
+# tui-test.sh -- two independent checks of the surfaces that failed on 10.9.
 #
 #   PART A  the server's /api/fs/list endpoint, i.e. the exact request that
 #           returned 500 on the target before the SQLite fix. This part needs
-#           only curl (shipped with macOS), so it runs even on a bare Mojave box.
+#           only curl (shipped with macOS), so it runs even on a bare Mavericks box.
 #   PART B  the TUI through a real pty, if this machine can run the harness.
 #
 # The TUI is the one surface the rest of the kit never enters, and it is the
 # surface that used to abort before drawing anything: opencode embeds
 # @opentui/core's libopentui.dylib as a bunfs asset, and the npm build of it
-# carries LC_BUILD_VERSION minos 13.0, which dyld refuses on 10.14. Patches
+# carries LC_BUILD_VERSION minos 13.0, which dyld refuses on 10.9. Patches
 # 34/35/36 rebuild or retag those payloads. Part B is what actually looks at the
 # result: it allocates a pty, plays the terminal, waits for the banner to be
 # painted, and renders the screen a user would see.
@@ -23,7 +23,7 @@
 #     2   SKIPPED: the harness or the binary is missing
 #
 # 77 is the autoconf convention for "skipped" and is not 0 on purpose. macOS
-# does not ship python3 and a bare Mojave box without Xcode command line tools
+# does not ship python3 and a bare Mavericks box without Xcode command line tools
 # will not have it, so a missing interpreter is expected, not a defect -- but it
 # does mean the TUI went untested, and whoever reads the results has to be able
 # to see that.
@@ -66,8 +66,8 @@ fi
 # PART A -- the 500 this build was rebuilt to fix.
 #
 # On the target the TUI's own ServerProcess called Project.activate, which runs
-# UPDATE ... RETURNING. Mojave's system SQLite is 3.24 (RETURNING needs 3.35),
-# so GET /api/fs/list returned 500 with `near "returning": syntax error`. The
+# UPDATE ... RETURNING. The system SQLite on 10.9 predates 3.35 (RETURNING
+# needs 3.35), so GET /api/fs/list returned 500 with `near "returning": syntax error`. The
 # fixed binary selects an embedded SQLite 3.53.4 at startup; this request is the
 # proof that it actually did so, rather than just painting a banner.
 # ─────────────────────────────────────────────────────────────────────────────
@@ -79,7 +79,7 @@ fi
 OC="$(cd "$(dirname "$OC")" && pwd)/$(basename "$OC")"
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/opencode-fslist.XXXXXX")"
 mkdir -p "$WORK/project"
-printf 'opencode mojave fs-list probe\n' > "$WORK/project/probe.txt"
+printf 'opencode mavericks fs-list probe\n' > "$WORK/project/probe.txt"
 SERVER_PID=""
 cleanup() {
     [ -n "$SERVER_PID" ] && kill "$SERVER_PID" 2>/dev/null
@@ -242,7 +242,7 @@ class Screen:
     what comes out is the screen a user would actually see.
 
     Deliberately self-contained rather than pulling in a terminal-emulation
-    package: the deliverable has to run on the Mojave machine, where installing
+    package: the deliverable has to run on the Mavericks machine, where installing
     Python packages is not something to assume.
     """
 

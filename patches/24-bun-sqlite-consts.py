@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """
-24-bun-sqlite-consts.py — bridge sqlite constants missing from the Mojave SDK.
+24-bun-sqlite-consts.py — bridge sqlite constants missing from an older SDK
+(e.g. the 10.15 fallback).
 
 On macOS bun's node:sqlite compiles against the SDK's <sqlite3.h> (the lazy
 LAZY_LOAD_SQLITE=1 path: src/jsc/bindings/sqlite/lazy_sqlite3.h includes

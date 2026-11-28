@@ -1,5 +1,5 @@
 #!/bin/bash
-# Mojave bisect kit. Run from the kit folder on the 10.14 machine.
+# Mavericks bisect kit. Run from the kit folder on the OS X 10.9 machine.
 #
 #   tar -xzf mojave-bisect-kit.tar.gz && cd kit && ./run-tests.sh
 #
@@ -36,7 +36,7 @@ log "hw.ncpu: $(sysctl -n hw.ncpu 2>&1)  hw.memsize: $(sysctl -n hw.memsize 2>&1
 log "TERM=$TERM"
 log "shell=$(basename "$SHELL")"
 # `arch` reports the architecture of the *shell*, not of the binaries being
-# tested, and on a 64-bit-only Mojave box it prints i386. That is misleading
+# tested, and on a 64-bit Mavericks box it prints i386. That is misleading
 # enough to look like a failure, so record the two unambiguous answers too.
 log "arch (of this shell): $(arch 2>&1)"
 log "uname -m: $(uname -m 2>&1)"
@@ -66,7 +66,7 @@ test_one() {
   local name="$1"; shift
   "$@" > "$name.out" 2>&1 &
   local pid=$!
-  # Poll in tenths with integer arithmetic (bash 3.2 on Mojave has no $EPOCHREALTIME
+  # Poll in tenths with integer arithmetic (bash 3.2 on Mavericks has no $EPOCHREALTIME
   # and no float sleep guarantee), so a probe that finishes in 200 ms does not
   # cost a whole second and a 12 s budget means 12 s. Counting whole seconds
   # would report fast probes as having taken a second, which misattributes time

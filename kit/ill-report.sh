@@ -79,7 +79,7 @@ def num(v):
         return 0
 
 def report_classic(path, raw):
-    """Classic .crash text report -- the format Mojave 10.14 actually writes."""
+    """Classic .crash text report -- the format OS X 10.9 (Mavericks) writes."""
     print("=== crash report: %s (classic .crash text format) ===" % os.path.basename(path))
     hdr = {}
     # Header fields sit at COLUMN 0 ("Process:  opencode [1346]"), while the
@@ -88,7 +88,7 @@ def report_classic(path, raw):
     # exactly like a report that omits them. Anchor on column 0 instead, and
     # stop at the first blank line so the thread tables cannot be mistaken for
     # header fields.
-    # The header is NOT one contiguous block: Mojave interleaves blank lines and
+    # The header is NOT one contiguous block: older macOS interleaves blank lines and
     # "Time Awake Since Boot" / "System Integrity Protection" between the
     # fields, so splitting at the first blank line truncates it exactly where
     # "Crashed Thread" and "Exception Type" live. Walk the top region instead,
@@ -255,8 +255,8 @@ def report_classic(path, raw):
     return 0
 
 # ── format detection ──────────────────────────────────────────────────────────
-# Mojave 10.14 emits the classic .crash TEXT format. The .ips JSON pair did not
-# exist until 10.15. So on the actual target the JSON path below can NEVER fire,
+# OS X 10.9 (Mavericks) emits the classic .crash TEXT format. The .ips JSON pair
+# did not exist until 10.15. So on the actual target the JSON path below can NEVER fire,
 # and a tool that only speaks .ips exits 2 on every crash it is handed -- which
 # makes it useless exactly where it is needed. Detect by content, not suffix:
 # a classic report's first line is "Process:" and it carries no JSON at all.

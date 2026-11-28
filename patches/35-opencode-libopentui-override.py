@@ -24,14 +24,14 @@ The rebuild is therefore an explicit, opt-in input:
 Set it and the override is copied over every resolved
 @opentui/core-darwin-x64 payload *after* the install and *before* the embed.
 Unset it (the default) and upstream behaviour is byte-for-byte unchanged, so
-this patch is inert for anyone who is not doing the Mojave port.
+this patch is inert for anyone who is not doing the Mavericks port.
 
 WHY THERE IS A CHECK HERE AND NOT JUST A COPY
 =============================================
 A silent copy is exactly the failure mode this port exists to eliminate: a
 gate that looks like it is verifying something and is not. So the override
 re-reads the installed dylib's LC_BUILD_VERSION after copying and refuses to
-continue if minos is above MOJAVE_TARGET (default 10.14). That turns "I
+continue if minos is above MOJAVE_TARGET (default 10.9). That turns "I
 rebuilt it" into "the binary will contain a dylib that dyld will actually
 load", checked at the point where the value could still be wrong.
 
@@ -46,7 +46,8 @@ field; the 28-byte figure is the 32-bit header), ncmds is at +16, commands
 start at +32, and within LC_BUILD_VERSION (0x32) the field order is
 platform, minos, sdk, ntools -- so minos is at +12, not +8. Reading +8 gives
 platform (always 1), which decodes as 0.0.1 and compares as harmless, so the
-mistake produces a gate that always passes.
+mistake produces a gate that always passes. For LC_VERSION_MIN_MACOSX (0x24)
+the version field sits at +8 instead; reading +12 there reads the SDK field.
 """
 
 import os
@@ -63,12 +64,12 @@ MARKER = "OPENCODE_LIBOPENTUI_OVERRIDE"
 INSERT = '''  await $`bun install --os="*" --cpu="*" @ff-labs/fff-bun@${pkg.dependencies["@ff-labs/fff-bun"]}`
 }
 
-// Patched by 35-opencode-libopentui-override.py (Mojave port). Inert unless
+// Patched by 35-opencode-libopentui-override.py (Mavericks port). Inert unless
 // OPENCODE_LIBOPENTUI_OVERRIDE is set. The install above restores the
 // npm-published libopentui.dylib, which carries LC_BUILD_VERSION minos 13.0;
-// dyld refuses to load that on 10.14, and @opentui/core's loader has no
+// dyld refuses to load that on 10.9, and @opentui/core's loader has no
 // try/catch, so the TUI aborts at startup. rebuild-libopentui.sh produces a
-// minos 10.14 dylib and points this at it.
+// minos 10.9 dylib and points this at it.
 const libopentuiOverride = process.env.OPENCODE_LIBOPENTUI_OVERRIDE
 if (libopentuiOverride) {
   const override = path.resolve(libopentuiOverride)
@@ -76,12 +77,12 @@ if (libopentuiOverride) {
 
   // minos is packed (X << 16) | (Y << 8) | Z, so the packed values compare
   // directly.
-  const floorParts = (process.env.MOJAVE_TARGET ?? "10.14").split(".").map(Number)
+  const floorParts = (process.env.MOJAVE_TARGET ?? "10.9").split(".").map(Number)
   const floor = (floorParts[0] << 16) | (floorParts[1] << 8) | (floorParts[2] || 0)
 
-  // LC_BUILD_VERSION is 0x32; LC_VERSION_MIN_MACOSX is 0x24. Both lay out
-  // cmd, cmdsize, platform, minos, sdk, ntools -- minos is at +12, not +8.
-  // A 64-bit header is 32 bytes, not 28.
+  // LC_BUILD_VERSION is 0x32 (minos at +12); LC_VERSION_MIN_MACOSX is 0x24
+  // (version at +8). Reading the wrong slot silently mis-gates. A 64-bit
+  // header is 32 bytes, not 28.
   const readMinos = async (file: string) => {
     const buf = Buffer.from(await Bun.file(file).arrayBuffer())
     if (buf.length < 32 || buf.readUInt32BE(0) !== 0xfeedfacf) return undefined
@@ -91,7 +92,8 @@ if (libopentuiOverride) {
       const cmd = buf.readUInt32LE(off)
       const cmdsize = buf.readUInt32LE(off + 4)
       if (cmdsize < 8 || off + cmdsize > buf.length) return undefined
-      if (cmd === 0x32 || cmd === 0x24) return buf.readUInt32LE(off + 12)
+      if (cmd === 0x32) return buf.readUInt32LE(off + 12)
+      if (cmd === 0x24) return buf.readUInt32LE(off + 8)
       off += cmdsize
     }
     return undefined
@@ -115,7 +117,7 @@ if (libopentuiOverride) {
     const readable = `${minos >> 16}.${(minos >> 8) & 0xff}.${minos & 0xff}`
     if (minos > floor) {
       throw new Error(
-        `overriding libopentui.dylib still declares minos ${readable}, above the ${process.env.MOJAVE_TARGET ?? "10.14"} floor: ${dest}`,
+        `overriding libopentui.dylib still declares minos ${readable}, above the ${process.env.MOJAVE_TARGET ?? "10.9"} floor: ${dest}`,
       )
     }
     console.log(`libopentui override: ${dest} -> minos ${readable}`)

@@ -1,98 +1,180 @@
-# opencode-mavericks - a self-contained compatibility rewrite of OpenCode TUI for even older OS X
+# opencode-mavericks — a self-contained compatibility rewrite of OpenCode TUI for even older OS X
 
-The goal of this project is to bring opencode to older machines. It lowers the floor for minimum OS from macOS Ventura (13.0) to OS X Mavericks (10.9). 
-It also removes the requirement for the host CPU to have AVX and SSE4.1+. 
+The goal of this fork is to bring opencode to older machines. It lowers the
+deployment floor from macOS Ventura (13.0) to **OS X Mavericks (10.9)** and
+removes the AVX requirement. The binary is built for the x86_64 Penryn floor:
+SSE4.1 is required, SSE4.2/AVX/AVX2/AVX-512 are not.
 
-It has been tested on [insert when i complete this]
-
-The deliverable is one file: `dist/opencode-darwin-x64-baseline/bin/opencode`.
+The deliverable is one file:
+`opencode-v2/packages/cli/dist/cli-darwin-x64-baseline/bin/opencode`.
 It embeds a patched, source-built Bun runtime, all native payloads, and a
 Mavericks-compatible SQLite. No Homebrew, npm install, separate dylibs or SDK is
 needed on the target.
 
+Hardware certification is still pending. CI builds and gates the binary; the
+target-side checks in `kit/` still need to be run on real 10.9 hardware before
+this is called certified.
+
 ## Installing the binary
 
-Copy the single binary to `/usr/local/bin/opencode` and make sure its in your PATH. 
+Copy the single binary to `/usr/local/bin/opencode` and make sure it is in your
+`PATH`.
 
 Disable auto-update so a future upstream release cannot replace the port with
 a binary that will not run on 10.9. Add `"update": "disable"` to
 `~/.config/opencode/opencode.json` (merge it into an existing config; do not
-overwrite your model/provider settings), or export
-`OPENCODE_DISABLE_AUTOUPDATE=1`.
+overwrite your model/provider settings), or export:
+
+```sh
+OPENCODE_DISABLE_AUTOUPDATE=1
+```
+
+## Building with GitHub Actions
+
+No local Mac is required. The `Build Mavericks binary` workflow runs on
+`macos-latest` (currently arm64) and cross-compiles x86_64 using clang wrappers
+that inject `--target=x86_64-apple-macosx10.9`, the archived 10.9 SDK, and
+`-mmacosx-version-min=10.9`. Rosetta 2 is installed so the built x86_64 test
+binaries can execute during the gates. The workflow also clones the pinned v2
+source, installs every native payload variant, rebuilds OpenTUI at the 10.9
+floor, and retags copies of the remaining payloads before the gates run.
+
+```sh
+gh workflow run build.yml -f sdk_version=10.9
+gh run watch
+```
+
+Artifacts:
+
+- `opencode-mavericks-<run-id>` — the finished zip and `sha256.txt`
+- `opencode-mavericks-logs-<run-id>` — full build logs, uploaded even on failure
+
+If you need to diagnose a toolchain/SDK failure, rerun with
+`-f sdk_version=10.15`. That still targets 10.9; it only changes the SDK used
+for headers and symbol checks.
+
+Tags matching `v*` publish the zip and hashes to a GitHub release. A manual run
+can set `publish_release=true` and optionally override `release_tag`.
 
 ## Building it yourself
 
 ### Host requirements
 
-The build runs on an Intel Mac with a **modern** macOS; the *output* runs on
-10.9. Building on Mojave itself is not practical with these pinned toolchains.
-You need:
+The build can run on a modern Intel **or Apple Silicon** Mac; the output is
+always x86_64/10.9. Building on 10.9 itself is not practical with these pinned
+2026 toolchains. You need:
 
 - `git`, `cmake`, `ninja`, `xz`, `python3`, `zip`, `curl`, and a recent `bun`
   on `PATH` (used as the build driver)
-- LLVM/Clang 22+ (`BUN_TOOLCHAIN_LLVM`, or a toolchain at
-  `/usr/local/opt/llvm@22`)
+- LLVM/Clang 22+ (`BUN_TOOLCHAIN_LLVM`, or Homebrew `llvm@22` at
+  `/usr/local/opt/llvm@22` on Intel / `/opt/homebrew/opt/llvm@22` on Apple
+  Silicon)
 - Rust nightly `nightly-2026-09-15` **with its own cargo**
-  (`BUN_TOOLCHAIN_RUST` / `BUN_TOOLCHAIN_CARGO`)
-- Zig 0.15.2 for the OpenTUI library (0.16 removed build APIs it needs)
-- Network access: GitHub, npm, and Apple's software-update CDN
+  (`BUN_TOOLCHAIN_RUST` / `BUN_TOOLCHAIN_CARGO`), plus the
+  `x86_64-apple-darwin` target
+- Rosetta 2 on Apple Silicon hosts (the build runs x86_64 smoke tests)
+- Zig 0.15.2 to rebuild the OpenTUI dylib (0.16 removed build APIs it needs);
+  the workflow installs it, and the checked-in payload remains a fallback
+- Network access: GitHub, npm, and the phracker SDK release
 
-`rebuild-mojave.sh` downloads `MacOSX10.15.sdk` automatically. Apple no longer
-serves the 10.9 SDK officially; 10.15 is the oldest available one, but we can use https://github.com/phracker/MacOSX-SDKs to get the 10.9 SDK!
+`rebuild-mojave.sh` downloads `MacOSX10.9.sdk` from
+[phracker/MacOSX-SDKs](https://github.com/phracker/MacOSX-SDKs) automatically.
+Set `MOJAVE_SDK=/path/to/MacOSX10.9.sdk` to use a pre-extracted SDK (for
+example one installed by MacPorts) and skip the download.
 
 All scripts are idempotent and accept environment overrides; paths default to
 directories inside this checkout (`./bun`, `./opencode`, `./opencode-v2`,
-`./vendor/WebKit`).
+`./vendor/WebKit`). The internal `MOJAVE_*` names are historical identifiers
+and still refer to this 10.9 port.
 
 ### Steps
-note these are outdated and dont work yet and will need to be updated
-```sh
-# 1. Build the patched Bun runtime and the static ICU 74.2 (this takes hours).
-#    The output is ./bun/build/release/bun-profile and ./.sdks/MacOSX10.15.sdk.
-./rebuild-mojave.sh
 
-# 2. Clone the pinned v2 source.
+```sh
+# 1. Clone the pinned v2 source and install ALL native payload variants.
+#    --os=* --cpu=* is required on Apple Silicon hosts so the x86_64 files exist.
 git clone https://github.com/anomalyco/opencode.git opencode-v2
 git -C opencode-v2 checkout --detach 7e42a897bc6dbbba580392d779e47137038bcafb
+(cd opencode-v2 && bun install --os='*' --cpu='*')
 
-# 3. Build v2 using that Bun. Applies the source patches, stages the payloads,
-#    and runs gates G1-G7. Output: opencode-v2/packages/cli/dist/*/bin/opencode
+# 2. Rebuild the OpenTUI dylib at the 10.9 floor (needs Zig 0.15.2).
+#    OPENTUI_SDK is a MODERN SDK used for headers only.
+OPENTUI_SDK="$(xcrun --sdk macosx --show-sdk-path)" \
+  OPENCODE_REPO="$PWD/opencode-v2" ./rebuild-libopentui.sh
+
+# 3. Build the patched Bun runtime and static ICU 74.2 (this takes hours).
+#    Output: ./bun/build/release/bun-profile and ./.sdks/MacOSX10.9.sdk
+./rebuild-mojave.sh
+
+# 4. Build v2 using that Bun. This copies the staged payloads into
+#    .staged-10.9/, retags their load-command floor, applies the source
+#    patches, and runs gates G1-G7. The checked-in .staged/ files are not
+#    modified.
 ./rebuild-mojave-v2.sh
 
-# 4. Package the target test kit (optional but recommended).
+# 5. Package the target test kit (optional but recommended).
 ./build-bisect-kit.sh
 ```
 
-To rebuild the OpenTUI payload from source (needed only if you change patch 34):
+To rebuild the OpenTUI payload from source by hand (typically only if you
+change patch 34), point `ZIG` at a 0.15.x binary:
 
 ```sh
-curl -sL -o zig.tar.xz \
-  https://ziglang.org/download/0.15.2/zig-x86_64-macos-0.15.2.tar.xz
-tar xf zig.tar.xz
-ZIG="$PWD/zig-x86_64-macos-0.15.2/zig" ./rebuild-libopentui.sh
+OPENTUI_SDK="$(xcrun --sdk macosx --show-sdk-path)" \
+  OPENCODE_REPO="$PWD/opencode-v2" \
+  ZIG="$PWD/zig-x86_64-macos-0.15.2/zig" ./rebuild-libopentui.sh
+# Apple Silicon host (the Zig -Dtarget still selects x86_64):
+OPENTUI_SDK="$(xcrun --sdk macosx --show-sdk-path)" \
+  OPENCODE_REPO="$PWD/opencode-v2" \
+  ZIG="$PWD/zig-aarch64-macos-0.15.2/zig" ./rebuild-libopentui.sh
 ```
 
-The other native payloads are checked in under `.staged/`:
+`rebuild-libopentui.sh` deliberately uses a **modern** SDK for headers because
+vendored miniaudio needs newer AudioToolbox declarations. Only the deployment
+target is lowered to 10.9.
+
+The other native payloads are checked in under `.staged/`. They are the
+certified historical 10.14 set; `rebuild-mojave-v2.sh` copies them to
+`.staged-10.9/` and uses `kit/retag-minos.py` to lower only the load-command
+floor before gating them. Retagging alone does not prove API compatibility —
+the target-side tests are still required.
 
 | File | What it is | Relevant patches |
 |---|---|---|
-| `libopentui-0.5.14.dylib` | TUI renderer, floored to 10.9 | 34, 35 |
-| `libfff_c-0.10.5.dylib` | fuzzy file search, Penryn-only codegen | 37, 41, 42, 43, 44 |
-| `watcher-2.5.1.node` | parcel watcher, deployment tag lowered | 36 |
-| `opencode-pty-0.1.13` | pty helper, 10.9 floor and no SHA-NI | 39, 40 |
-| `libsqlite3-3.53.4.dylib` | SQLite with `RETURNING`, built for 10.14 | 12 |
+| `libopentui-0.5.14.dylib` | TUI renderer; rebuilt at 10.9 when Zig is available | 34, 35 |
+| `libfff_c-0.10.5.dylib` | fuzzy file search, AVX-512 code gated off on Penryn | 37, 41, 42, 43, 44 |
+| `watcher-2.5.1.node` | parcel watcher, deployment tag lowered to 10.9 | 36 |
+| `opencode-pty-0.1.13` | pty helper, floor lowered and no SHA-NI | 39, 40 |
+| `libsqlite3-3.53.4.dylib` | SQLite with `RETURNING`, floor lowered to 10.9 | 12 |
 
 To rebuild the SQLite payload from Bun's in-tree amalgamation:
 
 ```sh
-clang -arch x86_64 -shared -fPIC -mmacosx-version-min=10.14 \
-  -isysroot .sdks/MacOSX10.15.sdk \
+clang -arch x86_64 -shared -fPIC -mmacosx-version-min=10.9 \
+  -isysroot .sdks/MacOSX10.9.sdk \
   -o .staged/libsqlite3-3.53.4.dylib \
   bun/src/jsc/bindings/sqlite/sqlite3.c
 python3 kit/isa-census.py --require-no-shadowed .staged/libsqlite3-3.53.4.dylib
 ```
 
-### Gates
+### MacPorts legacy support (optional fallback)
+
+[MacPorts `legacy-support`](https://ports.macports.org/port/legacy-support/)
+installs wrapper headers and backported C functions for old OS X releases. It
+can help if a dependency fails on a missing legacy libc function:
+
+```sh
+sudo port install legacy-support
+```
+
+It is **not** required for the main path, and it does not replace the 10.9 SDK.
+It also cannot fix Bun's private `__ulock_*` imports or libc++ deployment
+issues; those are handled by patch 21 and the SDK/toolchain settings above.
+
+MacPorts also offers a [`MacOSX10.9.sdk`](https://ports.macports.org/port/MacOSX10.9.sdk/details)
+port, but its restrictive/no-mirror license makes the phracker tarball the
+simpler default.
+
+## Gates
 
 Every gate fails closed and is exercised against a known-bad control before it
 is trusted. A gate never prints success for an input it did not actually check.
@@ -100,7 +182,7 @@ is trusted. A gate never prints success for an input it did not actually check.
 | Gate | What it proves |
 |---|---|
 | G1 | `kit/isa-census.py` passes its own positive/negative and mutation controls |
-| G2 | the embedded Bun runtime has `minos` 10.9 and no instructions above the Penryn floor outside runtime-dispatched code |
+| G2 | the embedded Bun runtime has `minos` ≤ 10.9 and no instructions above the Penryn floor outside runtime-dispatched code |
 | G3 | all five staged payloads satisfy the same ceiling and a stricter "no island-shadowed remainder" rule |
 | G4 | the finished binary contains the gated Bun revision and passes the ISA census |
 | G5 | the SQLite selector uses 3.53.4 in a positive control and is rejected in a negative control |
@@ -112,20 +194,21 @@ earlier AVX checks missed (`pcmpestri` in HTTP header parsing).
 
 ## Verifying on the target
 
-Copy the kit to the Mojave machine and run:
+Copy the kit to the Mavericks machine and run:
 
 ```sh
-shasum -a 256 ./opencode     # 4c651e0400a4a5810aa22cb1af50f755b1caa79765aaa84cb1e96d56537ccc86
+shasum -a 256 ./opencode
 ./post-cert-test.sh ./opencode
 ./tui-test.sh ./opencode
 ```
 
-`post-cert-test.sh` covers version/help, config, file operations, session
-bookkeeping, API reads and writes, export, and a shell command. `tui-test.sh`
-checks the exact failing endpoint (`/api/fs/list`) and then drives the TUI
-through a real pty, requiring a painted frame with a banner and prompt. The pty
-harness is embedded in the script, so no separate Python file is needed.
-`SKIPPED: no python3` is a skip, not a pass.
+Compare the hash with the `sha256.txt` from the CI run that produced the
+binary. `post-cert-test.sh` covers version/help, config, file operations,
+session bookkeeping, API reads and writes, export, and a shell command.
+`tui-test.sh` checks the exact failing endpoint (`/api/fs/list`) and then drives
+the TUI through a real pty, requiring a painted frame with a banner and prompt.
+The pty harness is embedded in the script, so no separate Python file is
+needed. `SKIPPED: no python3` is a skip, not a pass.
 
 `kit/ill-report.sh`, `kit/isa-census.py --self-test`, `kit/mutate-once.py`,
 `verify-simdutf-patches.py` and `selftest/` are the diagnostic instruments used
@@ -135,27 +218,33 @@ taken on trust.
 ## Repository layout
 
 ```
-rebuild-mojave.sh          builds the patched Bun runtime + ICU, packages v1 (historical)
-rebuild-mojave-v2.sh       builds the v2 deliverable and runs G1-G7
-rebuild-libopentui.sh      rebuilds the OpenTUI dylib for 10.14
-build-icu-mojave.sh        builds static ICU 74.2
-build-bisect-kit.sh        assembles mojave-bisect-kit.tar.gz
-patches/                   idempotent, self-verifying source patches (00-45)
-kit/                       gates and target-side test scripts
-selftest/                  diagnostic instruments
-.staged/                   prebuilt, gated native payloads
-dist/                      build output (release binaries are uploaded separately)
+.github/workflows/build.yml    cross-compiles and gates the binary on macos-latest
+rebuild-mojave.sh              builds the patched Bun runtime + ICU, packages v1 (historical)
+rebuild-mojave-v2.sh           builds the v2 deliverable and runs G1-G7
+rebuild-libopentui.sh          rebuilds the OpenTUI dylib for 10.9
+build-icu-mojave.sh            builds static ICU 74.2
+build-bisect-kit.sh            assembles mojave-bisect-kit.tar.gz
+patches/                       idempotent, self-verifying source patches (00-45)
+kit/retag-minos.py             lowers load-command floors on payload copies
+kit/                           gates and target-side test scripts
+selftest/                      diagnostic instruments
+.staged/                       prebuilt, gated historical native payloads
+.staged-10.9/                  retagged copies gated before the v2 build
+dist/                          build output (release binaries are uploaded separately)
 ```
 
-Patches 00-05 adapt WebKit to the 10.15 SDK and keep its regex JIT on SSE2;
-20-28 adapt Bun (deployment flags, futex fallbacks, ICU, SQLite constants,
-runtime-resolved libSystem calls); 29-33 restore simdutf's scalar fallback for
+Patches 00-05 adapt WebKit to older SDKs and keep its regex JIT on SSE2;
+20-28 adapt Bun (deployment flags, runtime-resolved futex/libSystem calls, ICU,
+SQLite constants, bundled ICU); 29-33 restore simdutf's scalar fallback for
 pre-SSE4.2 CPUs; 34-36 fix the TUI's native payload floors; 37-44 keep fff, the
 pty helper and their vendored dependencies on Penryn-safe instruction sets;
 10-12 and 35 adapt the OpenCode v2 build and select the embedded SQLite; 45
-names the build opencode-legacy in the TUI and adds the rewrite credit.
+names the build `opencode-legacy` in the TUI and adds the rewrite credit.
 
-## Release artefact hashes
+## Historical hashes (Mojave 10.14 artefacts, not the 10.9 release)
+
+These hashes describe the older 10.14 build kept for historical reference. Do
+not use them to verify a Mavericks binary.
 
 | Artefact | Size (bytes) | SHA-256 |
 |---|---:|---|
@@ -163,7 +252,8 @@ names the build opencode-legacy in the TUI and adds the rewrite credit.
 | `opencode-darwin-x64-mojave-baseline-local.zip` | 95,939,654 | `4275a2e2d992d9093d8ddb531c9e64daec9e15b4e20860aba47f1d361d94782f` |
 | `mojave-bisect-kit.tar.gz` | 181,342,027 | `86535fceb3e77d651dea9a3c3f92110a50e6cabcc89c7882eb9d2cca0f6569f2` |
 
-The embedded Bun is a source-built `1.4.3-canary.1+26e7a4b36` with SHA-256
+The embedded Bun in that historical build was a source-built
+`1.4.3-canary.1+26e7a4b36` with SHA-256
 `d330a7f7736987490f54e6622eacee2914c4ac6fdbbac07d87ab6a2793efd811`.
 
 ## Credits

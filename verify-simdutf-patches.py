@@ -59,6 +59,8 @@ WEBKIT = pathlib.Path(os.environ.get(
     "BUN_WEBKIT_PATH", HERE / "vendor" / "WebKit")).resolve()
 P33 = PATCHES / "33-webkit-simdutf-keep-fallback.py"
 SIMDUTF_REL = pathlib.Path("Source/WTF/wtf/simdutf/simdutf_impl.cpp.h")
+# This literal is pinned byte-for-byte by patch 33 and by T13 below; keep it
+# even though the port now targets Mavericks.
 MARKER33 = "Mojave port: force simdutf's scalar fallback kernel"
 FORCE33 = [
     f"// {MARKER33}.",
@@ -135,6 +137,32 @@ def forward(rel):
     """Apply patch 32's transform to a pristine call site."""
     return pristine(rel).replace(SITES[rel]["include"], SHIM_INCLUDE, 1) \
                          .replace("simdutf::", "SimdutfSafe::")
+
+
+def find_clangxx():
+    """clang++ lookup: env override, LLVM prefix, Homebrew (Intel then ARM), PATH."""
+    for var in ("CXX", "CLANG"):
+        value = os.environ.get(var, "").strip()
+        if not value:
+            continue
+        candidate = pathlib.Path(value)
+        if candidate.is_file() and os.access(candidate, os.X_OK):
+            return candidate
+        found = shutil.which(value)
+        if found:
+            return pathlib.Path(found)
+    roots = []
+    for var in ("BUN_TOOLCHAIN_LLVM", "LLVM"):
+        value = os.environ.get(var, "").strip()
+        if value:
+            roots.append(value.rstrip("/"))
+    roots += ["/usr/local/opt/llvm@22", "/opt/homebrew/opt/llvm@22"]
+    for root in roots:
+        candidate = pathlib.Path(root) / "bin" / "clang++"
+        if candidate.is_file() and os.access(candidate, os.X_OK):
+            return candidate
+    found = shutil.which("clang++")
+    return pathlib.Path(found) if found else None
 
 
 def sha(path):
@@ -404,9 +432,9 @@ def main():
               and impl_new.count("BUN_SIMDUTF_RESULT_DEFINED") == 2)
         check("T12 patch 29's state has no guard (so patch 30 is what adds it)",
               "BUN_SIMDUTF_RESULT_DEFINED" not in payload(P29, "NEW"))
-        clang = shutil.which("clang++")
-        if not clang or not pathlib.Path("/usr/local/opt/llvm@22/bin/clang++").exists():
-            print("  SKIP  T12 compile check (no clang++ 22 available)")
+        clang = find_clangxx()
+        if not clang:
+            print("  SKIP  T12 compile check (no clang++ available; set CXX or BUN_TOOLCHAIN_LLVM)")
         else:
             t = pathlib.Path(tmp) / "t12"
             t.mkdir(parents=True, exist_ok=True)
@@ -415,7 +443,7 @@ def main():
             (t / "coexist.cpp").write_text(
                 '#include "SimdutfSafe.h"\n#include "bun-simdutf.cpp"\n'
                 'int main() { return SimdutfSafe::validate_ascii("ascii", 5) ? 0 : 1; }\n')
-            argv = ["/usr/local/opt/llvm@22/bin/clang++", "-std=c++23", "-fno-exceptions",
+            argv = [str(clang), "-std=c++23", "-fno-exceptions",
                     "-fno-rtti", "-O1", "-fsyntax-only"]
             for d in (BUN_REPO / "src/jsc/bindings",
                       BUN_REPO / "build/release/deps/WebKit",
@@ -514,10 +542,10 @@ def main():
         # header resolves a forced "fallback" to the unsupported stub, while the
         # patched one resolves it to the real kernel and agrees with westmere.
         print("\nT14 the forced fallback is a real, equivalent kernel")
-        clang = pathlib.Path("/usr/local/opt/llvm@22/bin/clang++")
+        clang = find_clangxx()
         probe = HERE / "selftest" / "simdutf-fallback-probe.cpp"
-        if not clang.exists() or not probe.exists():
-            print("  SKIP  T14 compile check (clang++ 22 or probe missing)")
+        if not clang or not probe.exists():
+            print("  SKIP  T14 compile check (clang++ or probe missing)")
         else:
             t14 = pathlib.Path(tmp) / "t14"
             (t14 / "vendored").mkdir(parents=True, exist_ok=True)

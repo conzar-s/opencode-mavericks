@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """
-01-webkit-sdk105-mach-vm.py — make oven-sh/WebKit compile against Apple's
-MacOSX10.15.sdk (the port picks this SDK as the oldest Apple still hosts) for
-a macOS 10.14 deployment target (LC_BUILD_VERSION minos 10.14).
+01-webkit-sdk105-mach-vm.py — make oven-sh/WebKit compile against an older SDK
+(e.g. the MacOSX10.15.sdk fallback) for a macOS 10.9 deployment target
+(LC_BUILD_VERSION minos 10.9).
 
-With the 10.15 SDK, <mach/i386/vm_param.h> defines
+With such an older SDK (e.g. 10.15), <mach/i386/vm_param.h> defines
 
     #define MACH_VM_MAX_ADDRESS  ((mach_vm_offset_t) VM_MAX_PAGE_ADDRESS)
 
@@ -42,7 +42,7 @@ def already_has_vm_types(lines):
 
 INCLUDE_BLOCK_WTF = [
     '#if OS(DARWIN)',
-    '/* Mojave port (10.15 SDK): mach/i386/vm_param.h defines MACH_VM_MAX_ADDRESS',
+    '/* Mavericks port (older SDK, e.g. 10.15 fallback): mach/i386/vm_param.h defines MACH_VM_MAX_ADDRESS',
     ' * via mach_vm_offset_t, which newer SDKs declare transitively but 10.15 does',
     ' * not. EFFECTIVE_ADDRESS_WIDTH (PlatformHave.h), Packed.h and WTFAssertions.cpp',
     ' * expand MACH_VM_MAX_ADDRESS from arbitrary TUs, so declare the type here —',
@@ -53,7 +53,7 @@ INCLUDE_BLOCK_WTF = [
 
 INCLUDE_BLOCK_BMALLOC = [
     '#if BOS(DARWIN)',
-    '/* Mojave port (10.15 SDK): mach/i386/vm_param.h defines MACH_VM_MAX_ADDRESS',
+    '/* Mavericks port (older SDK, e.g. 10.15 fallback): mach/i386/vm_param.h defines MACH_VM_MAX_ADDRESS',
     ' * via mach_vm_offset_t, which newer SDKs declare transitively but 10.15 does',
     ' * not. BOS_EFFECTIVE_ADDRESS_WIDTH (BPlatform.h) expands MACH_VM_MAX_ADDRESS',
     ' * from arbitrary bmalloc TUs, so declare the type here — this header precedes',
@@ -71,7 +71,7 @@ PACKED_DARWIN_SEQ = [
 PACKED_PATCH_REPL = [
     '#if OS(DARWIN)',
     '#include <mach/vm_param.h>',
-    '/* The 10.15 SDK\'s mach/i386/vm_param.h defines MACH_VM_MAX_ADDRESS via',
+    '/* The older SDK (e.g. 10.15 fallback) mach/i386/vm_param.h defines MACH_VM_MAX_ADDRESS via',
     ' * mach_vm_offset_t, which newer SDKs declare transitively but the 10.15 SDK',
     ' * does not. EFFECTIVE_ADDRESS_WIDTH (PlatformHave.h) expands it here, so',
     ' * declare the type explicitly. */',
@@ -97,7 +97,7 @@ def patch_file(path):
             return 2
         lines = lines[:i] + PACKED_PATCH_REPL + lines[i + len(PACKED_DARWIN_SEQ):]
         p.write_text('\n'.join(lines) + '\n')
-        sys.stdout.write(f"{path}: patched (declare mach_vm_offset_t for the 10.15 SDK)\n")
+        sys.stdout.write(f"{path}: patched (declare mach_vm_offset_t for an older SDK, e.g. 10.15 fallback)\n")
         return 0
 
     if name == 'Platform.h':
@@ -113,7 +113,7 @@ def patch_file(path):
         return 0
     lines = lines + [''] + block
     p.write_text('\n'.join(lines) + '\n')
-    sys.stdout.write(f"{path}: patched (declare mach_vm_offset_t for the 10.15 SDK)\n")
+    sys.stdout.write(f"{path}: patched (declare mach_vm_offset_t for an older SDK, e.g. 10.15 fallback)\n")
     return 0
 
 if __name__ == '__main__':

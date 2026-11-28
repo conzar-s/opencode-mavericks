@@ -40,7 +40,7 @@ the configured list outright. Exporting RUSTFLAGS to add target-cpu would
 silently drop dynamic_lookup and break the link in a way that looks like an
 unrelated toolchain problem. Appending to the same array keeps both.
 
-The 10.14 load-command floor is NOT set here -- MACOSX_DEPLOYMENT_TARGET
+The 10.9 load-command floor is NOT set here -- MACOSX_DEPLOYMENT_TARGET
 governs that, and the build script exports it.
 
 Idempotent, self-verifying, and refuses to guess if upstream restructures the

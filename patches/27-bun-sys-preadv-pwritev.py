@@ -7,7 +7,7 @@ The `bun.sys` gather-IO wrappers call the Darwin `$NOCANCEL` variants
 `readv$NOCANCEL` / `writev$NOCANCEL` (which arrived in 10.12 and exist in the
 10.15 SDK), `preadv(2)` / `pwritev(2)` are macOS 11.0+ syscalls — the 10.15
 SDK's libSystem.tbd exports no form of them, so the final bun link fails with
-"symbol(s) not found for architecture x86_64", and a Mojave runtime could
+"symbol(s) not found for architecture x86_64", and a Mavericks runtime could
 never provide them anyway.
 
 This mirrors the patch-21 `__ulock_wait2` pattern: resolve the `$NOCANCEL`
@@ -32,7 +32,7 @@ if MARKER in src:
 HELPERS = '''// ──────────────────────────────────────────────────────────────────────────
 // `preadv(2)` / `pwritev(2)` — macOS 11.0+ syscalls. The `$NOCANCEL` variants
 // are 11.0+ too (unlike `readv$NOCANCEL` / `writev$NOCANCEL`, which arrived in
-// 10.12 and exist in the 10.15 SDK), so a Mojave binary must not reference
+// 10.12 and exist in the 10.15 SDK), so a Mavericks binary must not reference
 // them at all. Resolve at runtime; a miss (macOS < 11) falls back to a
 // per-iovec `pread` / `pwrite` loop with identical offset semantics.
 // ──────────────────────────────────────────────────────────────────────────

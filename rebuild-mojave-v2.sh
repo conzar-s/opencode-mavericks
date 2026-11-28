@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ═══════════════════════════════════════════════════════════════════════════════
-# rebuild-mojave-v2.sh — build OpenCode v2 for macOS Mojave 10.14 / Penryn (T9300)
+# rebuild-mojave-v2.sh — build OpenCode v2 for OS X 10.9 Mavericks / Penryn (T9300)
 # ═══════════════════════════════════════════════════════════════════════════════
 #
 # WHY THIS EXISTS
@@ -11,7 +11,7 @@
 #
 # THE TARGET
 # ==========
-# macOS 10.14 on a Penryn-class Core i7 (T9300). That CPU has SSE4.1, SSE4.2,
+# OS X 10.9 Mavericks on a Penryn-class Core i7 (T9300). That CPU has SSE4.1, SSE4.2,
 # SSSE3 and PCLMUL. It has NO AES-NI (Westmere), NO AVX, NO AVX2, NO AVX-512,
 # NO SHA-NI. Anything in that set raises SIGILL the moment it executes.
 #
@@ -45,9 +45,9 @@
 #
 # GATES (all fail closed; none can report success they did not deliver)
 #   G1  the ISA census instrument passes its own positive AND negative controls
-#   G2  the certified bun-profile: minos == 10.14 and zero instructions above
+#   G2  the certified bun-profile: minos == 10.9 and zero instructions above
 #       the Penryn floor outside a runtime-dispatched variant
-#   G3  every staged payload: minos <= 10.14 and the same ISA verdict
+#   G3  every staged payload: minos <= 10.9 and the same ISA verdict
 #   G4  the finished opencode binary: same ISA verdict
 # ═══════════════════════════════════════════════════════════════════════════════
 
@@ -57,11 +57,15 @@ MOJAVE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 OPENCODE_REPO="${OPENCODE_REPO:-$MOJAVE_DIR/opencode-v2}"
 OPENCODE_REV="${OPENCODE_REV:-7e42a897bc6dbbba580392d779e47137038bcafb}"
 BUN_REPO="${BUN_REPO:-$MOJAVE_DIR/bun}"
-STAGED="$MOJAVE_DIR/.staged"
 KIT="$MOJAVE_DIR/kit"
 
-MOJAVE_TARGET="${MOJAVE_TARGET:-10.14}"
-MOJAVE_SDK="${MOJAVE_SDK:-$MOJAVE_DIR/.sdks/MacOSX10.15.sdk}"
+MOJAVE_TARGET="${MOJAVE_TARGET:-10.9}"
+MOJAVE_SDK="${MOJAVE_SDK:-$MOJAVE_DIR/.sdks/MacOSX10.9.sdk}"
+# The checked-in payloads are the certified historical binaries. Never mutate
+# them in place: copy into a build-local directory and retag the copy's minos
+# to this port's floor before any gate sees it.
+STAGED_SRC="${STAGED_SRC:-$MOJAVE_DIR/.staged}"
+STAGED="${STAGED:-$MOJAVE_DIR/.staged-$MOJAVE_TARGET}"
 BUILD_TARGET="${BUILD_TARGET:-opencode-darwin-x64-baseline}"
 BUN_BIN_TARGET="${BUN_BIN_TARGET:-bun-darwin-x64}"
 
@@ -145,8 +149,39 @@ BUN_PROFILE="$BUN_REPO/build/release/bun-profile"
 gate_binary "bun-profile" "$BUN_PROFILE"
 
 # ─────────────────────────────────────────────────────────────────────────────
+step "G3a stage payload copies at the $MOJAVE_TARGET load-command floor"
+# The historical payloads were floored at 10.14. dyld refuses to load an image
+# whose minos exceeds the running OS, so retag a COPY down to this port's
+# floor. This changes only the minos field; it does NOT prove the payload uses
+# no post-10.9 APIs. The ISA gates below and the target-side tests still have
+# to earn that conclusion.
+PAYLOADS="libopentui-0.5.14.dylib libfff_c-0.10.5.dylib watcher-2.5.1.node opencode-pty-0.1.13 libsqlite3-3.53.4.dylib"
+rm -rf "$STAGED"
+mkdir -p "$STAGED"
+for f in $PAYLOADS; do
+  [ -f "$STAGED_SRC/$f" ] || die "$f: missing from $STAGED_SRC"
+  cp "$STAGED_SRC/$f" "$STAGED/$f"
+done
+python3 "$KIT/retag-minos.py" --target "$MOJAVE_TARGET" \
+  "$STAGED"/libopentui-0.5.14.dylib \
+  "$STAGED"/libfff_c-0.10.5.dylib \
+  "$STAGED"/watcher-2.5.1.node \
+  "$STAGED"/opencode-pty-0.1.13 \
+  "$STAGED"/libsqlite3-3.53.4.dylib \
+  || die "payload minos retagging failed — refusing to build from unverified payloads"
+# Retagging invalidates any existing code signature. Re-sign ad hoc so the
+# modern CI host can dlopen the x86_64 payloads under Rosetta during G6.
+if command -v codesign >/dev/null 2>&1; then
+  for f in $PAYLOADS; do
+    codesign --force --sign - "$STAGED/$f" >/dev/null 2>&1 \
+      || die "could not ad-hoc sign retagged payload $STAGED/$f"
+  done
+  echo "  ad-hoc signatures refreshed on $STAGED"
+fi
+
+# ─────────────────────────────────────────────────────────────────────────────
 step "G3  staged vendor payloads"
-# --require-no-shadowed: all four staged payloads were measured with ZERO
+# --require-no-shadowed: all five staged payloads were measured with ZERO
 # island-shadowed instructions (their islands hide nothing above the floor),
 # so for these binaries an empty list is the established state and any new
 # entry is an unexamined remainder, which is what fails the gate.
@@ -154,7 +189,7 @@ gate_binary "libopentui 0.5.14"  "$STAGED/libopentui-0.5.14.dylib" "$MOJAVE_TARG
 gate_binary "libfff_c 0.10.5"    "$STAGED/libfff_c-0.10.5.dylib"    "$MOJAVE_TARGET" --require-no-shadowed
 gate_binary "watcher 2.5.1"      "$STAGED/watcher-2.5.1.node"       "$MOJAVE_TARGET" --require-no-shadowed
 gate_binary "opencode-pty 0.1.13" "$STAGED/opencode-pty-0.1.13"     "$MOJAVE_TARGET" --require-no-shadowed
-# Fifth payload: SQLite 3.53.4 for the Mojave system-SQLite bug. Same ceiling
+# Fifth payload: SQLite 3.53.4 for the Mavericks system-SQLite bug. Same ceiling
 # and shadowed-byte standard as the other four — it is a dylib dyld loads on
 # the target, so an AVX/AVX2 instruction above the Penryn floor is a SIGILL.
 gate_binary "libsqlite3 3.53.4"  "$STAGED/libsqlite3-3.53.4.dylib"  "$MOJAVE_TARGET" --require-no-shadowed

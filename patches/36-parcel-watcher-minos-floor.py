@@ -9,7 +9,9 @@ handled properly. The second is @parcel/watcher-darwin-x64's watcher.node:
 
     LC_BUILD_VERSION  platform 1  minos 10.15  sdk 14.5
 
-The opencode binary embeds it as a bunfs asset, so on 10.14 dyld refuses it.
+The opencode binary embeds it as a bunfs asset, so on 10.9 dyld refuses it.
+(The other vendor payload, libopentui.dylib, originally had minos 13.0;
+dyld refuses that one on Mavericks too.)
 Unlike libopentui this one does NOT abort the process: packages/core's
 filesystem/watcher.ts loads it inside try/catch and returns undefined on
 failure, and the service then no-ops. So the TUI runs, with file watching
@@ -29,16 +31,16 @@ deliberately pins. The evidence says none of that is warranted:
 
 So the native code between those releases is not what forced 10.15, and the
 addon is a FSEvents wrapper whose entire API surface -- FSEventStream*,
-CFRunLoop*, CFArray/CFString, and the $INODE64 stdio variants -- predates 10.14
-by a decade. There is no plausible reason for a 10.15 dependency.
+CFRunLoop*, CFArray/CFString, and the $INODE64 stdio variants -- predates 10.9
+as well. There is no plausible reason for a 10.15 dependency.
 
 WHAT THIS DOES AND DOES NOT PROVE
 ================================
-It proves the load command now reads 10.14.0 and that nothing else in the file
+It proves the load command now reads 10.9.0 and that nothing else in the file
 changed (same size, same bytes outside the version field).
 
 It does NOT prove the addon has no 10.15-only symbol dependency. That check is
-not available here: there is no 10.14 SDK on this host, so there is no way to
+not available here: there is no 10.9 SDK on this host, so there is no way to
 enumerate 10.15-introduced exports, and the symbols this addon wants are
 libSystem/libc++/NAPI, not SDK headers. Rather than assert something
 unverifiable, the uncertainty is pushed to where it can be settled: the kit
@@ -103,7 +105,7 @@ def main():
     if len(sys.argv) < 2:
         fail("usage: 36-parcel-watcher-minos-floor.py <watcher.node> [floor]")
     path = sys.argv[1]
-    floor = parse_floor(sys.argv[2] if len(sys.argv) > 2 else os.environ.get("MOJAVE_TARGET", "10.14"))
+    floor = parse_floor(sys.argv[2] if len(sys.argv) > 2 else os.environ.get("MOJAVE_TARGET", "10.9"))
 
     if not os.path.isfile(path):
         fail("%s not found" % path)

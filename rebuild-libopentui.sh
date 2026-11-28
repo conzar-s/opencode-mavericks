@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# Rebuild @opentui/core's native Zig library so the TUI can run on Mojave.
+# Rebuild @opentui/core's native Zig library so the TUI can run on Mavericks (OS X 10.9).
 #
 # WHY
 # ===
@@ -8,7 +8,7 @@
 # startup, and the abort is NOT an AVX problem -- that reading was wrong and is
 # recorded in patches/34 so it does not get re-derived. It is a load-command
 # floor: the libopentui.dylib that opencode embeds carries LC_BUILD_VERSION
-# minos 13.0, and dyld refuses to load that on 10.14. The library itself is
+# minos 13.0, and dyld refuses to load that on 10.9 (Mavericks). The library itself is
 # baseline-era code (0 AVX, 0 AVX2, 0 SSE4.2 across 347k instructions), so
 # only the deployment target has to change.
 #
@@ -38,22 +38,25 @@
 #
 # SDK, and a second trap
 # ======================
-# You need a MODERN SDK even though you target 10.14. miniaudio (vendored into
-# opentui) uses kAudioObjectPropertyElementMain, which Apple added to the
-# AudioToolbox headers in the macOS 12 SDK. Building against the 10.15 SDK
-# fails with 13 errors of the form "use of undeclared identifier". So: headers
-# from a current SDK, deployment target 10.14. That is safe here because the
-# constant is a compile-time value (0) and emits no symbol reference, which the
-# undefined-symbol check below confirms rather than assumes.
+# You need a MODERN SDK for headers even though you target 10.9 (Mavericks).
+# miniaudio (vendored into opentui) uses kAudioObjectPropertyElementMain, which
+# Apple added to the AudioToolbox headers in the macOS 12 SDK. Building against
+# an older SDK (e.g. 10.15) fails with 13 errors of the form "use of undeclared
+# identifier". So: headers from a current SDK, deployment target 10.9. Only the
+# deployment target (the Zig target) is lowered; OPENTUI_SDK stays modern. That
+# is safe here because the constant is a compile-time value (0) and emits no
+# symbol reference, which the undefined-symbol check below confirms rather than
+# assumes.
 #
 # Overridable env:
 #   ZIG              path to a zig 0.15.x binary (required)
 #   OPENTUI_SRC      existing opentui checkout to reuse (default: clone it)
 #   OPENTUI_VERSION  tag to build (default: read from opencode's package.json)
 #   OPENTUI_REPO     clone URL
-#   MOJAVE_TARGET    deployment target (default 10.14)
-#   OPENTUI_SDK      macOS SDK for headers (default: newest in Xcode)
-#   OBJDUMP          llvm-objdump (default: /usr/local/opt/llvm@22/bin/llvm-objdump)
+#   MOJAVE_TARGET    deployment target (default 10.9; Mavericks)
+#   OPENTUI_SDK      MODERN macOS SDK for headers only (default: newest in Xcode)
+#   OBJDUMP          llvm-objdump (default: $BUN_TOOLCHAIN_LLVM/bin/llvm-objdump,
+#                    then Intel/Apple Silicon Homebrew llvm@22, then PATH)
 #   STAGE_DIR        where to leave the built dylib (default: $WORK/.staged)
 
 set -euo pipefail
@@ -62,9 +65,18 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 WORK="${WORKDIR:-$SCRIPT_DIR}"
 PATCHES="$SCRIPT_DIR/patches"
 STAGE_DIR="${STAGE_DIR:-$WORK/.staged}"
-MOJAVE_TARGET="${MOJAVE_TARGET:-10.14}"
+MOJAVE_TARGET="${MOJAVE_TARGET:-10.9}"
 OPENTUI_REPO="${OPENTUI_REPO:-https://github.com/anomalyco/opentui}"
-OBJDUMP="${OBJDUMP:-/usr/local/opt/llvm@22/bin/llvm-objdump}"
+# Only the default is resolved here: an explicitly set OBJDUMP always wins.
+if [ -n "${OBJDUMP:-}" ]; then
+  :
+elif [ -n "${BUN_TOOLCHAIN_LLVM:-}" ] && [ -x "$BUN_TOOLCHAIN_LLVM/bin/llvm-objdump" ]; then
+  OBJDUMP="$BUN_TOOLCHAIN_LLVM/bin/llvm-objdump"
+elif [ -x /usr/local/opt/llvm@22/bin/llvm-objdump ]; then
+  OBJDUMP=/usr/local/opt/llvm@22/bin/llvm-objdump
+else
+  OBJDUMP=/opt/homebrew/opt/llvm@22/bin/llvm-objdump
+fi
 OPENCODE_REPO="${OPENCODE_REPO:-$WORK/opencode}"
 ZIG="${ZIG:-$(command -v zig || true)}"
 
@@ -86,7 +98,7 @@ case "$zig_ver" in
     Use 0.15.2 -- see the header of this script for the download." ;;
   *) die "unexpected zig version $zig_ver (want 0.15.x)" ;;
 esac
-[ -x "$OBJDUMP" ] || die "llvm-objdump not found at $OBJDUMP (set OBJDUMP=...)"
+command -v "$OBJDUMP" >/dev/null 2>&1 || die "llvm-objdump not found at $OBJDUMP (set OBJDUMP=...)"
 
 # ── 2. which version does opencode actually pin? ───────────────────────────
 step "opentui version"
@@ -186,7 +198,7 @@ python3 - "$BUILT" "$MOJAVE_TARGET" <<'PY'
 import struct, sys
 
 path, target = sys.argv[1], sys.argv[2]
-# "10.14" and "10.14.6" are both valid; the packed minos form is X.Y.Z.
+# "10.9" and "10.9.0" are both valid; the packed minos form is X.Y.Z.
 tp = [int(x) for x in target.split(".")] + [0, 0]
 floor = (tp[0] << 16) | (tp[1] << 8) | tp[2]
 
@@ -209,8 +221,12 @@ for _ in range(ncmds):
     # platform, minos, sdk, ntools -- minos is at +12, NOT +8. (+8 is
     # platform, always 1, which decodes as 0.0.1 and always compares as
     # harmless, so reading the wrong offset yields a gate that always passes.)
-    if cmd in (0x32, 0x24):
+    if cmd == 0x32:
+        # platform (+8), minos (+12), sdk (+16)
         minos = struct.unpack("<I", d[off + 12:off + 16])[0]
+    elif cmd == 0x24:
+        # version (+8), sdk (+12). Reading +12 here would read the SDK.
+        minos = struct.unpack("<I", d[off + 8:off + 12])[0]
     off += cmdsize
 
 if minos is None:
@@ -259,8 +275,9 @@ if [ -n "$NPM" ]; then
     echo "    export parity: PASS"
   fi
   # A different SDK than the vendor used can bind a symbol that does not exist
-  # on 10.14. Surface anything system-provided that the 10.15 SDK does not
-  # declare, so it gets looked at rather than discovered as a crash later.
+  # on 10.9 (Mavericks). Surface anything system-provided that the SDK used for
+  # headers does not declare, so it gets looked at rather than discovered as a
+  # crash later.
   "$NM" -u "$BUILT" 2>/dev/null | awk '{print $NF}' | sed 's/^_//' | sort -u > /tmp/.otui_undef.$$
   echo "    undefined symbols: $(wc -l < /tmp/.otui_undef.$$ | tr -d ' ')"
   rm -f /tmp/.otui_undef.$$
@@ -273,7 +290,12 @@ fi
 step "staged"
 DEST="$STAGE_DIR/libopentui.dylib"
 cp "$BUILT" "$DEST"
+# rebuild-mojave-v2.sh consumes the version-named copy; keep both names in
+# sync so a rebuilt payload cannot be silently bypassed by the old filename.
+VERSIONED="$STAGE_DIR/libopentui-${OPENTUI_VERSION}.dylib"
+cp "$BUILT" "$VERSIONED"
 echo "  $DEST"
+echo "  $VERSIONED"
 echo "  sha256: $(shasum -a 256 "$DEST" | cut -d' ' -f1)"
 echo
 echo "Next:"

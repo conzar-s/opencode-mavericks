@@ -3,7 +3,7 @@
 
 Prints exactly what `opencode serve --port 0` prints (a listening URL and a
 generated password), then answers EVERY request with the same 500 JSON the
-pre-fix Mojave binary produced. If tui-test.sh --api-only ever exits 0 against
+pre-fix Mavericks binary produced. If tui-test.sh --api-only ever exits 0 against
 this shim, the gate cannot detect the bug it exists to detect and must be fixed.
 
 Usage:  ./tui-test.sh --api-only ./selftest/fake-500-server.py

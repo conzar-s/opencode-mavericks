@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """
 38-bun-march-floor-penryn.py — drop the x64 ISA floor from Nehalem to Penryn.
+This is the Mavericks/Penryn port: Mac OS X 10.9 on a Penryn T9300.
 
 THE PROBLEM
 ===========
@@ -131,7 +132,7 @@ TARGET_FLOOR = "penryn"
 # it is the sentence that made -march=nehalem look like it satisfied the
 # requirement. Fixed unconditionally, so re-running after a hand edit repairs it.
 DESC_OLD = 'desc: "x64: Nehalem (2008) — no AVX, broadest compatibility",'
-DESC_NEW = ('desc: "x64: Penryn (2008) — SSE4.1 and NO SSE4.2. The Mojave port"\n'
+DESC_NEW = ('desc: "x64: Penryn (2008) — SSE4.1 and NO SSE4.2. The Mavericks/Penryn port"\n'
             '    //     " targets a Penryn; no SSE4.2 also rules out AVX.",')
 
 # Every instruction set a Penryn cannot execute. BMI/ADX/RDRAND/AES/SHA are
@@ -153,7 +154,29 @@ def die(msg):
     sys.exit(1)
 
 
-def find_tool(*candidates):
+def find_tool(tool):
+    """Locate an LLVM tool without assuming an Intel Homebrew layout.
+
+    Search order: BUN_TOOLCHAIN_LLVM, LLVM, Intel Homebrew, Apple Silicon
+    Homebrew, then PATH. An env value may be a toolchain directory (tried
+    with both bin/<tool> and <tool>) or a direct path to the executable.
+    Nothing is trusted unless it exists and is executable; callers still die
+    loudly if a tool cannot be found, so the compile check is never skipped.
+    """
+    candidates = []
+    for name in ("BUN_TOOLCHAIN_LLVM", "LLVM"):
+        raw = os.environ.get(name, "").strip()
+        if not raw:
+            continue
+        if os.path.isdir(raw):
+            candidates.extend((os.path.join(raw, "bin", tool), os.path.join(raw, tool)))
+        else:
+            candidates.append(raw)
+    candidates.extend((
+        "/usr/local/opt/llvm@22/bin/" + tool,      # Intel Homebrew
+        "/opt/homebrew/opt/llvm@22/bin/" + tool,   # Apple Silicon Homebrew
+        tool,                                       # PATH
+    ))
     for c in candidates:
         if c and os.path.isfile(c) and os.access(c, os.X_OK):
             return c
@@ -200,7 +223,7 @@ def main():
         REPLACEMENT = (
             'flag: "-march=penryn",\n'
             '    when: c => c.x64,\n'
-            '    // Mojave port (target: a Penryn, i.e. SSE4.1 and NO SSE4.2).\n'
+            '    // Mavericks/Penryn port (target: a Penryn, i.e. SSE4.1 and NO SSE4.2).\n'
             '    // This used to be nehalem, which was chosen to keep AVX out — and it\n'
             '    // did keep AVX out, while silently setting the floor two generations\n'
             '    // above the CPU. Nehalem is the first uarch with SSE4.2, so __SSE4_2__\n'
@@ -249,8 +272,8 @@ def main():
                 "would fail part-way in. Remove it by hand and re-run." % (pch, e))
 
     # ── recompile the real parsers at the new floor ──────────────────────────
-    clang = find_tool("clang", "/usr/local/opt/llvm@22/bin/clang")
-    objdump = find_tool("llvm-objdump", "/usr/local/opt/llvm@22/bin/llvm-objdump")
+    clang = find_tool("clang")
+    objdump = find_tool("llvm-objdump")
     if not clang:
         die("no clang found; the compile check did not run, and a check that did not "
             "run is not a pass")
@@ -287,7 +310,7 @@ def main():
     try:
         def compile_with(march, src, tag):
             obj = os.path.join(tmp, "%s-%s.o" % (src.stem, tag))
-            cmd = [clang, "-march=" + march, "-mmacosx-version-min=10.14",
+            cmd = [clang, "-march=" + march, "-mmacosx-version-min=10.9",
                    "-isysroot", sdk, "-DNDEBUG", "-O3", "-std=gnu17", "-c",
                    str(src), "-o", obj]
             r = subprocess.run(cmd, capture_output=True, text=True)

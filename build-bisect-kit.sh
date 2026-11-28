@@ -1,10 +1,10 @@
 #!/bin/bash
-# build-bisect-kit.sh -- assemble mojave-bisect-kit.tar.gz for the 10.14 machine.
+# build-bisect-kit.sh -- assemble mojave-bisect-kit.tar.gz for the OS X 10.9 (Mavericks) machine.
 #
 # The kit is the only artefact that runs on hardware this port targets: a
 # pre-SSE4.2, no-AVX CPU where simdutf's runtime dispatch finds no supported
 # implementation. Everything it contains is a binary or a script, because the
-# Mojave box has no build toolchain.
+# Mavericks box has no build toolchain.
 #
 # Usage:
 #   build-bisect-kit.sh [--out <path>] [--bun <path>] [--opencode <path>]
@@ -24,6 +24,8 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PORT_DIR="${PORT_DIR:-$SCRIPT_DIR}"
 V2="${V2_REPO:-$SCRIPT_DIR/opencode-v2}"
+# OS X 10.9 (Mavericks) is the deployment floor every minos gate below uses.
+MOJAVE_TARGET="${MOJAVE_TARGET:-10.9}"
 OUT="$SCRIPT_DIR/mojave-bisect-kit.tar.gz"
 BUN_BIN="$PORT_DIR/bun/build/release/bun-profile"
 # Resolved below with a glob, because the exact dist filename carries the build
@@ -71,19 +73,50 @@ cp "$BUN_BIN" "$KIT/bun"
 cp "$OPENCODE_BIN" "$KIT/opencode"
 chmod +x "$KIT/bun" "$KIT/opencode"
 
-# Refuse to ship a binary that could not possibly load on 10.14. A hard
-# reference to a post-10.14 libSystem symbol makes dyld refuse the process
-# outright, and that is invisible until you are standing at the machine.
-for sym in __ulock_wait2 posix_spawn_file_actions_addchdir_np; do
-  if /usr/local/opt/llvm@22/bin/llvm-nm -u "$KIT/opencode" 2>/dev/null | grep -q "$sym"; then
-    die "opencode hard-references $sym — dyld would refuse to launch it on 10.14"
+# Refuse to ship a binary that could not possibly load on 10.9 (Mavericks). A
+# hard reference to a post-10.9 libSystem symbol makes dyld refuse the process
+# outright, and that is invisible until you are standing at the machine. The
+# runtime-resolved ulock patch removes ALL THREE __ulock_* references.
+# NM is only a default: an explicit NM env override always wins.
+if [ -n "${NM:-}" ]; then
+  NM_BIN="$NM"
+elif [ -n "${BUN_TOOLCHAIN_LLVM:-}" ] && [ -x "$BUN_TOOLCHAIN_LLVM/bin/llvm-nm" ]; then
+  NM_BIN="$BUN_TOOLCHAIN_LLVM/bin/llvm-nm"
+elif [ -x /usr/local/opt/llvm@22/bin/llvm-nm ]; then
+  NM_BIN=/usr/local/opt/llvm@22/bin/llvm-nm
+else
+  NM_BIN=/opt/homebrew/opt/llvm@22/bin/llvm-nm
+fi
+command -v "$NM_BIN" >/dev/null 2>&1 || die "llvm-nm not found at $NM_BIN (set NM=... or BUN_TOOLCHAIN_LLVM)"
+if ! UNDEFS="$("$NM_BIN" -u "$KIT/opencode" 2>/dev/null)"; then
+  die "llvm-nm failed on $KIT/opencode — cannot verify libSystem symbol references; refusing to guess"
+fi
+for sym in __ulock_wait2 __ulock_wait __ulock_wake posix_spawn_file_actions_addchdir_np; do
+  # No -q: grep reads all of UNDEFS, so pipefail cannot turn a real hit into
+  # a miss via SIGPIPE on the producer.
+  if printf '%s\n' "$UNDEFS" | grep -w -- "$sym" >/dev/null; then
+    die "opencode hard-references $sym — dyld would refuse to launch it on 10.9 (Mavericks)"
   fi
 done
-echo "OK: no post-10.14 libSystem symbol is hard-referenced"
+echo "OK: no post-10.9 libSystem symbol is hard-referenced"
 
-MINOS="$(otool -l "$KIT/opencode" | awk '/LC_BUILD_VERSION/{f=1} f&&/minos/{print $2; exit}')"
-[ "$MINOS" = "10.14" ] || die "opencode minos is ${MINOS:-unknown}, expected 10.14"
-echo "OK: opencode minos 10.14"
+# Both load command layouts are legal on the target: LC_BUILD_VERSION spells
+# the floor as `minos`, LC_VERSION_MIN_MACOSX as `version`. Read either, then
+# compare component-wise against MOJAVE_TARGET (10.9 sorts AFTER 10.14 as a
+# string, so a lexical test would reject the correct floor).
+MINOS="$(otool -l "$KIT/opencode" | awk '
+  /^ *cmd LC_BUILD_VERSION *$/        { build = 1; mincmd = 0; next }
+  /^ *cmd LC_VERSION_MIN_MACOSX *$/   { mincmd = 1; build = 0; next }
+  /^ *cmd /                           { build = 0; mincmd = 0; next }
+  build && /^ *minos /                { print $2; exit }
+  mincmd && /^ *version /             { print $2; exit }
+')"
+[ -n "$MINOS" ] || die "opencode has no LC_BUILD_VERSION/LC_VERSION_MIN_MACOSX minos — refusing to guess"
+if [ "$(printf '%s\n%s\n' "$MINOS" "$MOJAVE_TARGET" \
+        | sort -t. -k1,1n -k2,2n -k3,3n | head -1)" != "$MINOS" ]; then
+  die "opencode minos is $MINOS, above the $MOJAVE_TARGET (Mavericks) ceiling"
+fi
+echo "OK: opencode minos $MINOS <= $MOJAVE_TARGET (Mavericks)"
 
 # The check above only ever looked at the main executable. The binary also
 # carries prebuilt vendor dylibs as bunfs assets -- the TUI renderer
@@ -92,8 +125,8 @@ echo "OK: opencode minos 10.14"
 # this port has no control over.
 #
 # Both failure modes are real, and they are different:
-#   * minos  A payload above 10.14 is REFUSED by dyld on 10.14, before any code
-#            runs. libopentui and watcher are genuinely baseline code, so
+#   * minos  A payload above 10.9 is REFUSED by dyld on 10.9 (Mavericks), before
+#            any code runs. libopentui and watcher are genuinely baseline code, so
 #            retagging or rebuilding IS the right fix for them.
 #   * AVX    A payload whose minos is fine but whose INSTRUCTIONS are not. Stock
 #            fff 0.10.5 declares 13.0 AND carries 151,226 unguarded VEX
@@ -128,9 +161,13 @@ echo "OK: opencode minos 10.14"
 # found by hand -- which is exactly how an AVX-512 payload went unnoticed for a
 # whole build cycle. Record the failure, keep going, then report everything.
 MINOS_FAILED=0
-python3 - "$KIT/opencode" <<'PY' || MINOS_FAILED=1
+python3 - "$KIT/opencode" "$MOJAVE_TARGET" <<'PY' || MINOS_FAILED=1
 import sys, struct
-data = open(sys.argv[1], 'rb').read()
+path, target = sys.argv[1], sys.argv[2]
+# The floor comes from the shell's MOJAVE_TARGET, never a hardcoded 10.14.
+tp = [int(x) for x in target.split(".")] + [0, 0, 0]
+floor = (tp[0] << 16) | (tp[1] << 8) | tp[2]
+data = open(path, 'rb').read()
 bad = []
 for i in range(len(data) - 28):
     if data[i:i+4] != b'\xcf\xfa\xed\xfe':
@@ -155,7 +192,7 @@ for i in range(len(data) - 28):
             # as 0.0.1 and silently passes everything). LC_VERSION_MIN_MACOSX
             # (0x24) lays out version, sdk -- minos is at +8, and +12 is the
             # SDK. Reading +12 for BOTH scored librust_pty.dylib's sdk 15.5 as
-            # its minos (true minos 10.12) and falsely refused a Mojave-clean
+            # its minos (true minos 10.12) and falsely refused a Mavericks-clean
             # payload. The bun-pty dylib v2 embeds is the only 0x24 carrier, so
             # branch on the command, never assume one layout.
             if cmd == 0x32:
@@ -166,13 +203,14 @@ for i in range(len(data) - 28):
     if minos is None:
         continue
     v = (minos >> 16, (minos >> 8) & 0xff, minos & 0xff)
-    if v > (10, 14, 0):
+    packed = (v[0] << 16) | (v[1] << 8) | v[2]
+    if packed > floor:
         bad.append((i, v))
 if bad:
     for off, v in bad:
         print("ERROR: embedded Mach-O at offset %d has minos %d.%d.%d — dyld "
               "refuses a dylib whose minos exceeds the running OS, so this "
-              "payload cannot load on 10.14. Vendor payloads are built with an "
+              "payload cannot load on %s (Mavericks). Vendor payloads are built with an "
               "unpinned deployment target, so they inherit the toolchain's "
               "default floor. (Note: for opentui 0.4.5, the PUBLISHED npm "
               "artifact is already 10.14 — the 13.0 floor is a property of "
@@ -180,27 +218,37 @@ if bad:
               "false diagnosis in v1. For 0.5.14 the published artifact really "
               "is 13.0, so the distinction matters: read THIS file's own load "
               "commands, never a sibling version's.) For libopentui and watcher "
-              "the fix is a rebuild at x86_64-macos.10.14 / a retag. For fff see "
+              "the fix is a rebuild at x86_64-macos.%s / a retag. For fff see "
               "the AVX check below before assuming a floor fix is enough: it is "
               "NOT a matter of passing a -march or -mcpu flag. Those change "
               "instruction selection, not the load command, and no value of them "
               "lowers minos."
-              % (off, v[0], v[1], v[2]), file=sys.stderr)
+              % (off, v[0], v[1], v[2], target, target), file=sys.stderr)
     sys.exit(1)
-print("OK: every embedded Mach-O payload has minos <= 10.14")
+print("OK: every embedded Mach-O payload has minos <= %s (Mavericks)" % target)
 PY
 
 # minos alone is not sufficient. The stock fff payload compiled for AVX-512
 # (VEX and ZMM opcodes) is a latent SIGILL on a Penryn, even after its load
 # command is lowered: dlopen only answers "can I load this image?", never
 # "can this CPU execute it?". Patches 41-44 eliminate those backends at compile
-# time. The AVX-512 defect is latent; the crash actually observed on the target
-# was an unguarded SSE4.2 `pcmpestri` in the main executable, caused by the old
-# -march=nehalem floor (patch 38). A VEX-only scan cannot see SSE4.2, and this
+# time. The AVX-512 defect is latent; the crash actually observed on the
+# Mavericks target (Penryn-era) was an unguarded SSE4.2 `pcmpestri` in the
+# main executable, caused by the old -march=nehalem floor (patch 38).
+# A VEX-only scan cannot see SSE4.2, and this
 # scan skips the main executable, which is why kit/isa-census.py below is a
 # separate, mandatory gate.
-OBJDUMP=/usr/local/opt/llvm@22/bin/llvm-objdump
-if [ -x "$OBJDUMP" ]; then
+# OBJDUMP is only a default: an explicit OBJDUMP env override wins.
+if [ -n "${OBJDUMP:-}" ]; then
+  :
+elif [ -n "${BUN_TOOLCHAIN_LLVM:-}" ] && [ -x "$BUN_TOOLCHAIN_LLVM/bin/llvm-objdump" ]; then
+  OBJDUMP="$BUN_TOOLCHAIN_LLVM/bin/llvm-objdump"
+elif [ -x /usr/local/opt/llvm@22/bin/llvm-objdump ]; then
+  OBJDUMP=/usr/local/opt/llvm@22/bin/llvm-objdump
+else
+  OBJDUMP=/opt/homebrew/opt/llvm@22/bin/llvm-objdump
+fi
+if command -v "$OBJDUMP" >/dev/null 2>&1; then
     CARVE="$(mktemp -d "${TMPDIR:-/tmp}/mojave-payloads.XXXXXX")"
     trap 'rm -rf "$WORK" "$CARVE"' EXIT
     python3 - "$KIT/opencode" "$CARVE" <<'PY'
@@ -263,7 +311,7 @@ PY
         die "the carve found no embedded payload beyond the main executable, so the ISA gate proved nothing. Either the payloads are gone (re-check what build.ts embeds) or the carve is broken -- do not treat this build as cleared."
     fi
     if [ "$AVX_FAILED" -gt 0 ]; then
-        die "$AVX_FAILED of the $PAYLOADS embedded vendor payloads contain instructions above the Penryn floor in code that is NOT runtime-dispatched. Each is a SIGILL on the T9300. Read the census output above for the owning symbol names -- that is what identifies which payload and which code. If it is a payload we build ourselves, fix it at source (a -march/-C target-cpu floor) and rebuild. If it is a prebuilt npm payload, it cannot be retagged by a toolchain flag; it must be rebuilt from source the way fff was, or replaced."
+        die "$AVX_FAILED of the $PAYLOADS embedded vendor payloads contain instructions above the Penryn floor in code that is NOT runtime-dispatched. Each is a SIGILL on the Mavericks target (Penryn-era T9300). Read the census output above for the owning symbol names -- that is what identifies which payload and which code. If it is a payload we build ourselves, fix it at source (a -march/-C target-cpu floor) and rebuild. If it is a prebuilt npm payload, it cannot be retagged by a toolchain flag; it must be rebuilt from source the way fff was, or replaced."
     fi
     echo "OK: all $PAYLOADS embedded vendor payloads are Penryn-clean in non-dispatched code"
 else
@@ -275,7 +323,7 @@ fi
 # the AVX block is the whole point: one run must surface every defect, not the
 # first one encountered.
 if [ "$MINOS_FAILED" -ne 0 ]; then
-    echo "ERROR: refusing to package a binary with an embedded payload above minos 10.14" >&2
+    echo "ERROR: refusing to package a binary with an embedded payload above minos $MOJAVE_TARGET (Mavericks)" >&2
     exit 1
 fi
 
@@ -289,7 +337,7 @@ fi
 #      what let the crash reach the target.
 #   2. SSE4.2 is not AVX. A scan for VEX/`v`-prefixed mnemonics is blind to
 #      pcmpestri, which is exactly what llhttp.c and picohttpparser.c were
-#      executing on the T9300's "HTTP Client" thread.
+#      executing on the Mavericks target's (Penryn-era T9300) "HTTP Client" thread.
 #
 # The floor was `-march=nehalem`, chosen because Nehalem has no AVX -- which is
 # true, and was the only property anyone checked. Nehalem is the FIRST uarch
@@ -435,7 +483,7 @@ echo "OK: post-cert-test.sh v2 surface: real artefact PASS, missing binary FAIL"
 
 # Stage 3: the TUI, through a real pty. This is the only stage that ever
 # instantiates the renderer, and the renderer is what carried the minos 13.0
-# payload that aborted on 10.14. tui-test.sh exits 77 (not 0) when there is no
+# payload that aborted on 10.9 (Mavericks). tui-test.sh exits 77 (not 0) when there is no
 # python3, so a machine that cannot run it reports SKIPPED rather than silently
 # counting as a pass.
 cp "$SCRIPT_DIR/selftest/tui-pty-test.py" "$KIT/tui-pty-test.py"

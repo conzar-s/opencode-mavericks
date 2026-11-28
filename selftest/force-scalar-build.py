@@ -31,6 +31,7 @@ measured deltas so the gate is auditable.
 
 Usage:
     force-scalar-build.py --build-dir <bun/build/release> [--out <path>]
+                          [--clang <path>]
     force-scalar-build.py --build-dir <...> --restore
 
 `--build-dir` must be a configured bun build tree. The shipping
@@ -46,7 +47,28 @@ import subprocess
 import sys
 import tempfile
 
-CLANG = "/usr/local/opt/llvm@22/bin/clang++"
+def resolve_clangxx(explicit=None):
+    """clang++ lookup: explicit CLI value, env, Homebrew (Intel then ARM), PATH."""
+    if explicit:
+        return explicit
+    for var in ("CXX", "CLANG"):
+        value = os.environ.get(var, "").strip()
+        if value:
+            return value
+    roots = []
+    for var in ("BUN_TOOLCHAIN_LLVM", "LLVM"):
+        value = os.environ.get(var, "").strip()
+        if value:
+            roots.append(value.rstrip("/"))
+    roots += ["/usr/local/opt/llvm@22", "/opt/homebrew/opt/llvm@22"]
+    for root in roots:
+        candidate = os.path.join(root, "bin", "clang++")
+        if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+            return candidate
+    return shutil.which("clang++") or "clang++"
+
+
+CLANG = resolve_clangxx()
 OBJ_REL = "obj/src/simdutf_sys/bun-simdutf.cpp.o"
 BINARY = "bun-profile"
 DEFINE = "BUN_SIMDUTF_HARNESS_FORCE_SCALAR"
@@ -146,8 +168,12 @@ def object_code_delta(a, b):
 
 # ── the build ────────────────────────────────────────────────────────────────
 
-def compile_forced_scalar(build_dir, dest_obj):
-    """Recompile bun-simdutf.cpp with the define, using ninja's own flags."""
+def compile_forced_scalar(build_dir, dest_obj, clang=None):
+    """Recompile bun-simdutf.cpp with the define, using ninja's own flags.
+
+    By default the compiler token from ninja is preserved verbatim (a
+    like-for-like build). An explicit --clang replaces only that token.
+    """
     cmdline = cxxflags_for_object(build_dir, OBJ_REL)
     # strip the `cd X &&` prefix ninja adds
     cmdline = re.sub(r"^cd\s+\S+\s+&&\s+", "", cmdline)
@@ -176,7 +202,9 @@ def compile_forced_scalar(build_dir, dest_obj):
     out.insert(1, f"-D{DEFINE}=1")
     # -MMD is a compile-only flag, and it is what makes -MF legal at all.
     out += ["-MMD", "-o", dest_obj, "-MF", dest_obj + ".d"]
-    print("  compiling bun-simdutf.cpp with -D%s" % DEFINE)
+    if clang:
+        out[0] = clang
+    print("  compiling bun-simdutf.cpp with -D%s (clang++: %s)" % (DEFINE, out[0]))
     subprocess.run(out, check=True, cwd=build_dir)
     return ninja_obj
 
@@ -293,6 +321,9 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--build-dir", required=True)
     ap.add_argument("--out", default="/tmp/bun-force-scalar")
+    ap.add_argument("--clang", default=None,
+                    help="clang++ override (default: CXX/CLANG, BUN_TOOLCHAIN_LLVM/LLVM, "
+                         "Homebrew llvm@22, then PATH)")
     ap.add_argument("--restore", action="store_true")
     args = ap.parse_args()
 
@@ -320,11 +351,12 @@ def main():
     if not os.path.exists(binary):
         raise SystemExit(f"{binary} does not exist; build first")
 
+    print("  resolved clang++ default: %s" % CLANG)
     with tempfile.TemporaryDirectory() as td:
         forced = os.path.join(td, "bun-simdutf.scalar.o")
 
         print("[1/5] compiling the forced-scalar translation unit")
-        ninja_obj = compile_forced_scalar(bd, forced)
+        ninja_obj = compile_forced_scalar(bd, forced, clang=args.clang)
 
         print("[2/5] GATE: the object must actually differ from the shipping one")
         d, la, lb = object_code_delta(obj, forced)

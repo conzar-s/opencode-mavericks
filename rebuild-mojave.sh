@@ -1,39 +1,40 @@
 #!/usr/bin/env bash
 #
 # Build a self-contained opencode CLI binary for an x86_64 Mac that runs
-# macOS Mojave 10.14 (e.g. a MacPro3,1 / Penryn-era Mac with NO AVX).
+# OS X Mavericks 10.9 (e.g. a Penryn-era Mac with NO AVX).
 #
-# This is the Mojave port of the sibling rebuild-opencode.sh (no-AVX) recipe:
+# This is the Mavericks port of the sibling rebuild-opencode.sh (no-AVX) recipe:
 #   - same source-built Bun embedded in the opencode standalone binary,
 #   - same WebKit patch so the JSC Yarr regex JIT stays on SSE2 (no vmovq /
 #     vmovddup SIGILL on AVX-less CPUs),
-#   - PLUS: the whole tree links with `-mmacosx-version-min=10.14`
-#     (LC_BUILD_VERSION minos 10.14) so macOS 10.14 dyld will load it,
-#   - PLUS: Bun's futex no longer hard-references `__ulock_wait2` (a private
-#     libSystem symbol that only exists on macOS 11.0.1+): it is resolved at
-#     runtime and falls back to `__ulock_wait` (10.12+). A hard reference
-#     would make dyld refuse to launch the binary on Mojave even though the
-#     code path is never taken.
+#   - PLUS: the whole tree links with `-mmacosx-version-min=10.9`
+#     (LC_VERSION_MIN_MACOSX minos 10.9) so OS X 10.9 dyld will load it,
+#   - PLUS: Bun's futex no longer hard-references any `__ulock_*` private
+#     libSystem symbol. `__ulock_wait2` (macOS 11+), `__ulock_wait` and
+#     `__ulock_wake` (macOS 10.12+) are all resolved at runtime and fall back
+#     to a pthread/condvar implementation on 10.9. A hard reference would make
+#     dyld refuse to launch the binary before any fallback code could run.
 #
-# SDK: Apple no longer serves the 10.14 SDK over software update. The oldest
-# one still on the CDN is MacOSX10.15.sdk (exactly the SDK Xcode 11 shipped
-# for building Mojave-runnable binaries). We download it (xmac, Apple's own
-# CDN), link against it, and target 10.14. Set MOJAVE_SDK_VERSION=10.14 and
-# MOJAVE_SDK=<path> if you have a retired Xcode 10.1 SDK to use instead.
+# SDK: Apple no longer serves the 10.9 SDK. We fetch the archived
+# MacOSX10.9.sdk from the phracker Mac OS X SDK collection by default. Point
+# MOJAVE_SDK at any extracted SDK (including a MacPorts MacOSX10.9.sdk
+# install) to skip the download. The MacPorts `legacy-support` package can
+# also supply wrapper headers/backported C functions if a dependency needs
+# them; it is not required for the core path.
 #
 # Self-contained: run it from ANY (ideally new/empty) directory. It clones
 # everything it needs next to the script (./bun, ./opencode, ./vendor/WebKit),
 # patches, configures, builds, verifies, and packages dist/.../opencode into
 # <dir>/dist/opencode-darwin-x64-mojave-baseline-local.zip.
 #
-# Host requirements (the BUILD machine — see README on why building ON Mojave
+# Host requirements (the BUILD machine — see README on why building ON 10.9
 # itself is not feasible with these pinned 2026 toolchains):
-#   - macOS Intel on a RECENT macOS (this host; the OUTPUT runs on Mojave)
+#   - any recent macOS host, including arm64 (the OUTPUT is x86_64/10.9)
 #   - git, cmake, ninja, xz, python3, a recent `bun` on PATH (build driver)
 #   - Homebrew llvm@22  (or point BUN_TOOLCHAIN_LLVM at any clang/llvm 22+)
 #   - a Rust nightly toolchain incl. its OWN cargo (rust-toolchain.toml pins
 #     nightly-2026-09-15); the Homebrew stable cargo will NOT work
-#   - network access (GitHub, npm, Apple's software-update CDN for the SDK)
+#   - network access (GitHub, npm, phracker SDK release)
 #
 # Overridable env:
 #   BUN_REPO       dir of the bun repo (default: $WORK/bun)
@@ -43,9 +44,9 @@
 #   OPENCODE_REV   opencode revision/tag/branch (default: v1.18.32)
 #   JOBS           ninja -j (default: $hw.ncpu)
 #   BUN_TOOLCHAIN_LLVM/RUST/CARGO  toolchain overrides
-#   MOJAVE_TARGET      deployment target (default 10.14; try 10.15/11.0 to debug)
-#   MOJAVE_SDK_VERSION SDK version to fetch from Apple (default 10.15)
-#   MOJAVE_CLT_RELEASE CLT release carrying that SDK (default 12.5)
+#   MOJAVE_TARGET      deployment target (default 10.9; try 10.15 to debug)
+#   MOJAVE_SDK_VERSION SDK to fetch from phracker (default 10.9)
+#   MOJAVE_SDK_URL     tarball URL for the SDK (overrides the phracker default)
 #   MOJAVE_SDK         exact pre-extracted SDK path (skips the download)
 #   DRY_RUN=1      stop right after patching (validate steps 1-5 only)
 #
@@ -65,14 +66,27 @@ WK="${BUN_WEBKIT_PATH:-$WORK/vendor/WebKit}"
 BUN_REV="${BUN_REV:-26e7a4b3690dce60d4dcd7f47a12b531deb00837}"
 OPENCODE_REV="${OPENCODE_REV:-v1.18.32}"
 JOBS="${JOBS:-$(sysctl -n hw.ncpu)}"
-LLVM="${BUN_TOOLCHAIN_LLVM:-/usr/local/opt/llvm@22}"
-RUST_TL="${BUN_TOOLCHAIN_RUST:-$HOME/.rustup/toolchains/nightly-2026-09-15-x86_64-apple-darwin}"
+# Intel Homebrew lives in /usr/local; Apple Silicon Homebrew in /opt/homebrew.
+# CI sets BUN_TOOLCHAIN_LLVM explicitly, but make the local default portable.
+if [ -n "${BUN_TOOLCHAIN_LLVM:-}" ]; then
+  LLVM="$BUN_TOOLCHAIN_LLVM"
+elif [ -x /usr/local/opt/llvm@22/bin/clang ]; then
+  LLVM=/usr/local/opt/llvm@22
+else
+  LLVM=/opt/homebrew/opt/llvm@22
+fi
+# rustup names Apple Silicon 'aarch64', while uname -m reports 'arm64'.
+case "$(uname -m)" in
+  arm64|aarch64) RUST_HOST=aarch64-apple-darwin ;;
+  *)             RUST_HOST=x86_64-apple-darwin ;;
+esac
+RUST_TL="${BUN_TOOLCHAIN_RUST:-$HOME/.rustup/toolchains/nightly-2026-09-15-$RUST_HOST}"
 CARGO="${BUN_TOOLCHAIN_CARGO:-$RUST_TL/bin/cargo}"
 PATCHES="$SCRIPT_DIR/patches"
 
-MOJAVE_TARGET="${MOJAVE_TARGET:-10.14}"
-MOJAVE_SDK_VERSION="${MOJAVE_SDK_VERSION:-10.15}"
-MOJAVE_CLT_RELEASE="${MOJAVE_CLT_RELEASE:-12.5}"
+MOJAVE_TARGET="${MOJAVE_TARGET:-10.9}"
+MOJAVE_SDK_VERSION="${MOJAVE_SDK_VERSION:-10.9}"
+MOJAVE_SDK_URL="${MOJAVE_SDK_URL:-https://github.com/phracker/MacOSX-SDKs/releases/download/11.3/MacOSX${MOJAVE_SDK_VERSION}.sdk.tar.xz}"
 SDK_DIR="$WORK/.sdks"
 MOJAVE_SDK="${MOJAVE_SDK:-$SDK_DIR/MacOSX${MOJAVE_SDK_VERSION}.sdk}"
 ZIP_OUT="$WORK/dist/opencode-darwin-x64-mojave-baseline-local.zip"
@@ -106,15 +120,45 @@ if [ -n "${BUN_WEBKIT_PATH:-}" ]; then
   WK="$BUN_WEBKIT_PATH" # keep WK in sync with the normalized override
 fi
 
-# minos of a Mach-O: `vtool -show-build` (Xcode), else llvm-otool LC_BUILD_VERSION.
+# minos of a Mach-O: `vtool -show-build` (Xcode), else llvm-otool. 10.9 targets
+# use LC_VERSION_MIN_MACOSX ("version 10.9"); newer targets use LC_BUILD_VERSION
+# ("minos 10.9"). Both must be understood or every 10.9 gate reads as empty.
 bin_minos() {
   local bin="$1" v
   if command -v vtool >/dev/null 2>&1; then
-    v="$(vtool -show-build "$bin" 2>/dev/null | awk '/^ *minos/{print $2; exit}')"
+    v="$(vtool -show-build "$bin" 2>/dev/null | awk '/^ *minos/{print $2; exit} /^ *version/{print $2; exit}')"
   elif [ -x "$LLVM/bin/llvm-otool" ]; then
-    v="$("$LLVM/bin/llvm-otool" -l "$bin" 2>/dev/null | grep -A4 'cmd LC_BUILD_VERSION' | awk '/minos/{print $2; exit}')"
+    v="$("$LLVM/bin/llvm-otool" -l "$bin" 2>/dev/null \
+      | grep -A5 -E 'cmd LC_BUILD_VERSION|cmd LC_VERSION_MIN_MACOSX' \
+      | awk '/^ *minos/{print $2; exit} /^ *version/{print $2; exit}')"
   fi
   printf '%s' "$v"
+}
+
+# Component-wise comparison; "10.9" is LOWER than "10.14" despite sorting later
+# as a string. Accept when the binary's floor is not above the ceiling.
+minos_le() {
+  # An unreadable load command must never pass the gate.
+  [ -n "$1" ] && [ -n "$2" ] \
+    && [ "$(printf '%s\n%s\n' "$1" "$2" \
+      | sort -t. -k1,1n -k2,2n -k3,3n | head -1)" = "$1" ]
+}
+
+# No post-10.9 libSystem symbol may be an undefined import: dyld resolves all
+# of them at launch, before any runtime dlsym/fallback code can execute.
+check_dyld_safe() {
+  local bin="$1" sym undefs
+  if ! undefs="$("$LLVM/bin/llvm-nm" -u "$bin" 2>/dev/null)"; then
+    die "llvm-nm failed on $bin — cannot verify libSystem imports; refusing to guess"
+  fi
+  for sym in __ulock_wait2 __ulock_wait __ulock_wake \
+             posix_spawn_file_actions_addchdir_np; do
+    # -w avoids matching one private symbol as a substring of another.
+    if printf '%s\n' "$undefs" | grep -w -- "$sym" >/dev/null; then
+      die "$bin hard-references $sym — dyld would refuse to launch it on $MOJAVE_TARGET"
+    fi
+  done
+  echo "OK: no hard post-$MOJAVE_TARGET libSystem imports in $bin"
 }
 
 # ── preflight (host tooling) ───────────────────────────────────────────────
@@ -221,46 +265,31 @@ if [ ! -f "$WK/Source/JavaScriptCore/assembler/MacroAssemblerX86_64.cpp" ]; then
 fi
 
 # ───────────────────────────────────────────────────────────────────────────
-# 3b. macOS SDK (Apple CDN via xmac) — MacOSX10.15.sdk, x86_64, min 10.14
+# 3b. macOS SDK — archived MacOSX10.9.sdk, x86_64, min 10.9
 # ───────────────────────────────────────────────────────────────────────────
 step "Acquire MacOSX${MOJAVE_SDK_VERSION}.sdk (targets $MOJAVE_TARGET)"
 if [ -d "$MOJAVE_SDK/usr/include" ]; then
   echo "SDK already present: $MOJAVE_SDK"
 elif [ -n "${MOJAVE_SDK_FORCE_DOWNLOAD:-}" ] || [ ! -d "$MOJAVE_SDK" ]; then
-  # resolve the newest CLT release that still carries the wanted SDK version
-  pick_release() {
-    (cd "$BUN_REPO" && bun scripts/build/xmac.mjs list --json 2>/dev/null | python3 -c '
-import json, sys
-want = sys.argv[1]
-data = json.load(sys.stdin)
-best = None
-for r in data.get("releases", []):
-    if any(p.get("sdkName") == want for p in r.get("sdkPackages", [])):
-        if best is None or (r.get("postDate") or "") > (best.get("postDate") or ""):
-            best = r
-if best:
-    print(best.get("version") or best.get("title") or "")
-') 2>/dev/null
-  }
   STAGING="$SDK_DIR/.staging-${MOJAVE_SDK_VERSION}-$$"
   rm -rf "$STAGING"
-  mkdir -p "$SDK_DIR"
-  echo "fetching MacOSX${MOJAVE_SDK_VERSION}.sdk (CLT release ${MOJAVE_CLT_RELEASE}) from Apple's CDN..."
-  if ! (cd "$BUN_REPO" && bun scripts/build/xmac.mjs splat \
-        --accept-license --sdk-only --arch x86_64 --min-os "$MOJAVE_TARGET" \
-        --sdk "$MOJAVE_SDK_VERSION" --release "$MOJAVE_CLT_RELEASE" \
-        --output "$STAGING" --cache-dir "$SDK_DIR/xmac-cache" >/dev/null); then
-    echo "pinned release ${MOJAVE_CLT_RELEASE} failed — trying newest release carrying the SDK..."
-    R="$(pick_release "MacOSX${MOJAVE_SDK_VERSION}.sdk")"
-    [ -n "$R" ] || die "no Apple CDN release offers MacOSX${MOJAVE_SDK_VERSION}.sdk; provide one via MOJAVE_SDK=<path>"
-    echo "using CLT release $R"
-    (cd "$BUN_REPO" && bun scripts/build/xmac.mjs splat \
-        --accept-license --sdk-only --arch x86_64 --min-os "$MOJAVE_TARGET" \
-        --sdk "$MOJAVE_SDK_VERSION" --release "$R" \
-        --output "$STAGING" --cache-dir "$SDK_DIR/xmac-cache" >/dev/null)
+  mkdir -p "$SDK_DIR" "$STAGING"
+  echo "fetching MacOSX${MOJAVE_SDK_VERSION}.sdk from $MOJAVE_SDK_URL"
+  curl -fL --retry 3 "$MOJAVE_SDK_URL" -o "$STAGING/sdk.tar.xz" \
+    || die "SDK download failed; set MOJAVE_SDK=<path> to a pre-extracted SDK"
+  tar -xJf "$STAGING/sdk.tar.xz" -C "$STAGING" \
+    || die "could not extract $STAGING/sdk.tar.xz"
+
+  EXTRACTED="$STAGING/MacOSX${MOJAVE_SDK_VERSION}.sdk"
+  if [ ! -d "$EXTRACTED/usr/include" ]; then
+    # Some SDK tarballs nest the directory under SDKs/. Search a shallow tree
+    # rather than assuming the archive layout.
+    EXTRACTED="$(find "$STAGING" -maxdepth 3 -type d \
+      -name "MacOSX${MOJAVE_SDK_VERSION}.sdk" -print -quit)"
   fi
-  EXTRACTED="$STAGING/SDKs/MacOSX${MOJAVE_SDK_VERSION}.sdk"
-  [ -d "$EXTRACTED/usr/include" ] || die "xmac did not produce a usable SDK at $EXTRACTED"
+  [ -n "$EXTRACTED" ] && [ -d "$EXTRACTED/usr/include" ] \
+    || die "SDK tarball did not contain a usable MacOSX${MOJAVE_SDK_VERSION}.sdk"
+
   rm -rf "$MOJAVE_SDK"
   mv "$EXTRACTED" "$MOJAVE_SDK"
   rm -rf "$STAGING"
@@ -272,11 +301,11 @@ ls "$MOJAVE_SDK" >/dev/null
 # 4. Patch WebKit so no-AVX Darwin x86_64 is supported (the reply-time SIGILL
 #    on AVX-less Macs). patches/00-webkit-avx.py — see its docstring.
 # ───────────────────────────────────────────────────────────────────────────
-step "Patch WebKit (Darwin AVX hardcodes → real CPUID probe + 10.15 SDK compat)"
+step "Patch WebKit (Darwin AVX hardcodes → real CPUID probe + legacy SDK compat)"
 WKSRC="$WK/Source/JavaScriptCore/assembler/MacroAssemblerX86_64.cpp"
 [ -f "$WKSRC" ] || die "MacroAssemblerX86_64.cpp not found at $WKSRC"
 python3 "$PATCHES/00-webkit-avx.py" "$WKSRC"
-# 10.15 SDK does not declare mach_vm_offset_t where MACH_VM_MAX_ADDRESS uses it
+# Older SDKs do not declare mach_vm_offset_t where MACH_VM_MAX_ADDRESS uses it
 # (see the patch docstring) — without this, whole classes of TUs fail.
 python3 "$PATCHES/01-webkit-sdk105-mach-vm.py" \
   "$WK/Source/WTF/wtf/Packed.h" \
@@ -287,15 +316,15 @@ python3 "$PATCHES/01-webkit-sdk105-mach-vm.py" \
 # of the test targets, so force the option off (see the patch docstring).
 python3 "$PATCHES/02-webkit-jsconly-no-api-tests.py" \
   "$WK/Source/cmake/OptionsJSCOnly.cmake"
-# CorpseExportsTrie.cpp uses EXPORT_SYMBOL_FLAGS_STATIC_RESOLVER, which the
-# 10.15 SDK's mach-o/loader.h does not define (added in a newer SDK).
+# CorpseExportsTrie.cpp uses EXPORT_SYMBOL_FLAGS_STATIC_RESOLVER, which older
+# SDK mach-o/loader.h files do not define (added in a newer SDK).
 python3 "$PATCHES/03-webkit-sdk105-export-flags.py" \
   "$WK/Source/JavaScriptCore/corpse/CorpseExportsTrie.cpp"
-# RemoteInspectorSocketPOSIX.cpp uses MSG_NOSIGNAL, added to sys/socket.h in a
-# newer SDK than 10.15; fall back to 0 (WebKit's own precedent).
+# RemoteInspectorSocketPOSIX.cpp uses MSG_NOSIGNAL, absent from older SDK
+# sys/socket.h; fall back to 0 (WebKit's own precedent).
 python3 "$PATCHES/04-webkit-sdk105-msg-nosignal.py" \
   "$WK/Source/JavaScriptCore/inspector/remote/socket/posix/RemoteInspectorSocketPOSIX.cpp"
-# JSC Intl/Temporal needs ICU-72+ symbols that the 10.15 system libicucore lacks;
+# JSC Intl/Temporal needs ICU-72+ symbols that an old system libicucore lacks;
 # the jsc dev shell is build-only (opencode links Bun's own ICU), so allow
 # unresolved symbols in the shell links.
 python3 "$PATCHES/05-webkit-jsc-shell-icu.py" \
@@ -322,10 +351,10 @@ python3 "$PATCHES/11-opencode-nullish-sort.py" \
   "$OPENCODE_REPO/packages/core/src/reference/guidance.ts"
 
 # The TUI's two native payloads. opencode embeds them as bunfs assets straight
-# from npm, and both carry load-command floors newer than 10.14:
+# from npm, and both carry load-command floors newer than 10.9:
 #   libopentui.dylib  minos 13.0  (upstream Zig target was left unpinned)
 #   watcher.node      minos 10.15 (@parcel/watcher 2.5.1)
-# dyld refuses to load either on Mojave. For libopentui specifically this is NOT
+# dyld refuses to load either on Mavericks. For libopentui specifically this is NOT
 # an AVX problem -- that library is baseline-era code with zero AVX
 # instructions. (A *different* payload, fff, does have AVX-512; see patch 37
 # below.) The "CPU lacks AVX support" line in the crash report is bun's crash
@@ -369,19 +398,19 @@ fi
 python3 "$PATCHES/37-fff-avx512-cpu-gate.py" "$OPENCODE_REPO/packages/core/src/filesystem"
 
 # ───────────────────────────────────────────────────────────────────────────
-# 5c. Patch bun for the Mojave target: build flags (config.ts) + futex
-#     (Futex.rs) so macOS 10.14 can actually load and run the binary, plus
-#     ICU-header include path + libc++ floor warning for the 10.15 SDK,
+# 5c. Patch bun for the Mavericks target: build flags (config.ts) + futex
+#     (Futex.rs) so OS X 10.9 can actually load and run the binary, plus
+#     ICU-header include path + libc++ floor warning for old SDKs,
 #     sqlite constants the old SDK header lacks, the bundled-ICU link,
 #     runtime-resolved preadv/pwritev (macOS 11 syscalls), the spawn
 #     cwd action (macOS 10.15-only syscall), and the scalar simdutf
-#     fallbacks for pre-SSE4.2 CPUs (the no-AVX Machs this port targets) --
+#     fallbacks for pre-SSE4.2 CPUs (the no-AVX Macs this port targets) --
 #     both the bun-simdutf.cpp endpoints and the direct simdutf:: call sites
 #     in bun's C++ bindings (atob/btoa, Buffer base64+latin1+hex, buffer
 #     .transcode, decodeURIComponent, TextEncoder/TextDecoder, toWellFormed,
 #     X.509 parsing).
 # ───────────────────────────────────────────────────────────────────────────
-step "Patch bun (Mojave flags + ISA floor + ulock_wait2 + ICU include + libc++ floor + sqlite + bundled ICU + preadv/pwritev + spawn cwd + simdutf fallback + SimdutfSafe call sites)"
+step "Patch bun (Mavericks flags + ISA floor + runtime ulock fallbacks + ICU include + libc++ floor + sqlite + bundled ICU + preadv/pwritev + spawn cwd + simdutf fallback + SimdutfSafe call sites)"
 python3 "$PATCHES/20-bun-macos-flags.py" "$BUN_REPO/scripts/build/config.ts"
 python3 "$PATCHES/21-bun-futex-ulock-wait2.py" \
   "$BUN_REPO/src/sys/lib.rs" \
@@ -428,15 +457,15 @@ fi
 
 # DRY_RUN=1 stops after the patches for quick validation.
 if [ "${DRY_RUN:-0}" = "1" ]; then
-  echo "DRY_RUN: stopping after patches (WebKit AVX + opencode + bun Mojave ready)"
+  echo "DRY_RUN: stopping after patches (WebKit AVX + opencode + bun Mavericks ready)"
   exit 0
 fi
 
 # ───────────────────────────────────────────────────────────────────────────
 # 5e. Build the bundled static ICU (74.2). The system icucore on old macOS
 #     cannot supply the ICU-72+ API surface the WebKit build (compiled
-#     against unicode 74.2 headers) references, and the 10.15 SDK's own ICU
-#     is 65 — too old even to link. So we build the ICU version the headers
+#     against unicode 74.2 headers) references, and an old SDK's own ICU is
+#     too old even to link. So we build the ICU version the headers
 #     describe, statically with data-in-library, and point bun at it.
 # ───────────────────────────────────────────────────────────────────────────
 step "Build bundled ICU 74.2 (system icucore lacks ICU-72+ symbols)"
@@ -444,7 +473,7 @@ MOJAVE_SDK="$MOJAVE_SDK" "$SCRIPT_DIR/build-icu-mojave.sh" || die "bundled ICU b
 ICU_ROOT="$WORK/.icu-74.2"
 
 # ───────────────────────────────────────────────────────────────────────────
-# 6. Configure bun with the local patched WebKit, an old SDK, target 10.14
+# 6. Configure bun with the local patched WebKit, an old SDK, target 10.9
 # ───────────────────────────────────────────────────────────────────────────
 step "Configure bun (--webkit=local, sdk=$MOJAVE_SDK_VERSION, minos=$MOJAVE_TARGET)"
 cd "$BUN_REPO"
@@ -480,7 +509,7 @@ ninja -C build/release -j "$JOBS"
 # ───────────────────────────────────────────────────────────────────────────
 # 7. Verify the fix(es) are IN the linked binary
 # ───────────────────────────────────────────────────────────────────────────
-step "Verify bun embeds the patched WebKit + Mojave target"
+step "Verify bun embeds the patched WebKit + Mavericks target"
 BP="$BUN_REPO/build/release/bun-profile"
 if [ -f "$BP" ]; then
   ADDR=$("$LLVM/bin/llvm-nm" "$BP" | awk '/ [Tt] .*collectCPUFeatures/ && !addr { addr=$1 } END { if (addr) print "0x" addr }')
@@ -494,21 +523,7 @@ if [ -f "$BP" ]; then
   else
     echo "WARNING: collectCPUFeatures symbol not found; skipping binary check" >&2
   fi
-  ULX=$("$LLVM/bin/llvm-nm" -u "$BP" 2>/dev/null | grep -c '__ulock_wait2' || true)
-  if [ "$ULX" = "0" ]; then
-    echo "OK: no undefined __ulock_wait2 reference (dyld-safe on macOS < 11)"
-  else
-    echo "ERROR: binary still hard-references __ulock_wait2 ($ULX) — dyld would refuse to launch on 10.14!" >&2
-    exit 1
-  fi
-  # patch 28: spawn-with-cwd must not hard-import the 10.15+ addchdir_np symbol.
-  CHX=$("$LLVM/bin/llvm-nm" -u "$BP" 2>/dev/null | grep -c 'addchdir_np' || true)
-  if [ "$CHX" = "0" ]; then
-    echo "OK: no undefined posix_spawn_file_actions_addchdir_np (spawn cwd is runtime-resolved)"
-  else
-    echo "ERROR: binary still hard-references posix_spawn_file_actions_addchdir_np ($CHX) — every spawn-with-cwd would dyld-crash on 10.14!" >&2
-    exit 1
-  fi
+  check_dyld_safe "$BP"
   # patch 29: the scalar simdutf fallback must be linked in. The one-time stub
   # probe (simdutf_is_stub) and the scalar base64 decoder keep standalone
   # symbols; the small validators inline into the simdutf__* wrappers.
@@ -522,7 +537,7 @@ if [ -f "$BP" ]; then
   # patch 29 smoke: base64 round-trip through the JS Buffer codec (exercises the
   # simdutf__base64_* wrappers; the fallback path itself is validated by the
   # differential harness and on the target hardware).
-  if ! "$BP" -e 'const s="Hello, Mojave!";const e=Buffer.from(s).toString("base64");if(Buffer.from(e,"base64").toString()!==s)throw new Error("base64 round-trip failed");process.stdout.write("b64:"+e+"\n")'; then
+  if ! "$BP" -e 'const s="Hello, Mavericks!";const e=Buffer.from(s).toString("base64");if(Buffer.from(e,"base64").toString()!==s)throw new Error("base64 round-trip failed");process.stdout.write("b64:"+e+"\n")'; then
     echo "ERROR: bun base64 smoke test failed (see output above)" >&2
     exit 1
   fi
@@ -620,8 +635,9 @@ print(len(used), " ".join(sorted(used - present)))
   # against this one (see FORCE_SCALAR_SELFTEST below).
   "$BP" "$SCRIPT_DIR/selftest/diffcorpus.mjs" | tee "$WORK/diffcorpus.log"
   MINOS="$(bin_minos "$BP")"
-  echo "bun-profile minos: ${MINOS:-unknown} (want $MOJAVE_TARGET)"
-  [ "$MINOS" = "$MOJAVE_TARGET" ] || echo "WARNING: minos check failed on bun-profile" >&2
+  echo "bun-profile minos: ${MINOS:-unknown} (want <= $MOJAVE_TARGET)"
+  minos_le "$MINOS" "$MOJAVE_TARGET" \
+    || echo "WARNING: minos check failed on bun-profile" >&2
 fi
 "$BUN_REPO/build/release/bun" --version
 
@@ -659,7 +675,7 @@ if [ "${FORCE_SCALAR_SELFTEST:-0}" = "1" ]; then
   # Gate 3, asserted here too: the corpus is only meaningful if the scalar path
   # is genuinely the one running. Verify the shipped dispatch branch is gone
   # from the forced build's hot path rather than trusting the define alone.
-  if /usr/local/opt/llvm@22/bin/llvm-objdump \
+  if "$LLVM/bin/llvm-objdump" \
         --disassemble-symbols='_simdutf__validate_ascii_with_errors' \
         --no-show-raw-insn "$SCALAR_BIN" 2>/dev/null \
       | grep -q 'simdutf_is_stub'; then
@@ -717,7 +733,7 @@ bun install
 step "Vendor native payloads (TUI entry points)"
 # opencode embeds @opentui/core's libopentui.dylib and @parcel/watcher's
 # watcher.node as bunfs assets. Both ship with a load-command floor above
-# 10.14, so the TUI cannot start on Mojave. Stage 10.14 versions of both and
+# 10.9, so the TUI cannot start on Mavericks. Stage 10.9 versions of both and
 # hand them to the build via the override hook installed by patch 35.
 #
 # Without these the build still succeeds and every non-TUI command still
@@ -734,7 +750,7 @@ else
   unset OPENCODE_LIBOPENTUI_OVERRIDE || true
   cat >&2 <<'WARN'
 
-  WARNING: no staged libopentui.dylib -- the TUI will NOT start on 10.14.
+  WARNING: no staged libopentui.dylib -- the TUI will NOT start on 10.9.
     The npm payload declares minos 13.0 and dyld refuses to load it.
     Run ./rebuild-libopentui.sh (needs zig 0.15.2) to build one, then re-run
     this script. Every non-TUI command is unaffected.
@@ -782,14 +798,10 @@ DIST="$OCP/dist/${OCPNAME}-darwin-x64-baseline/bin/opencode"
 # ───────────────────────────────────────────────────────────────────────────
 step "Verify final opencode binary"
 MINOS="$(bin_minos "$DIST")"
-echo "opencode minos: ${MINOS:-unknown} (want $MOJAVE_TARGET)"
-[ "$MINOS" = "$MOJAVE_TARGET" ] || die "opencode binary minos is ${MINOS:-unknown}, not $MOJAVE_TARGET"
-ULX=$("$LLVM/bin/llvm-nm" -u "$DIST" 2>/dev/null | grep -c '__ulock_wait2' || true)
-[ "$ULX" = "0" ] || die "opencode binary still hard-references __ulock_wait2 (dyld would refuse on 10.14)"
-echo "OK: no undefined __ulock_wait2 reference (dyld-safe on macOS < 11)"
-CHX=$("$LLVM/bin/llvm-nm" -u "$DIST" 2>/dev/null | grep -c 'addchdir_np' || true)
-[ "$CHX" = "0" ] || die "opencode binary still hard-references posix_spawn_file_actions_addchdir_np (spawn-with-cwd would dyld-crash on 10.14)"
-echo "OK: no undefined posix_spawn_file_actions_addchdir_np (spawn cwd is runtime-resolved)"
+echo "opencode minos: ${MINOS:-unknown} (want <= $MOJAVE_TARGET)"
+minos_le "$MINOS" "$MOJAVE_TARGET" \
+  || die "opencode binary minos is ${MINOS:-unknown}, above $MOJAVE_TARGET"
+check_dyld_safe "$DIST"
 
 step "Package"
 cd "$OCP"

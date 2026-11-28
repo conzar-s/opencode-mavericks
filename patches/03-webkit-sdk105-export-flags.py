@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """
 03-webkit-sdk105-export-flags.py — define EXPORT_SYMBOL_FLAGS_STATIC_RESOLVER
-for Apple's MacOSX10.15.sdk in JSC's Corpse exports-trie tool.
+for an older SDK (e.g. the MacOSX10.15.sdk fallback) in JSC's Corpse
+exports-trie tool.
 
 CorpseExportsTrie.cpp parses dyld exports tries and references
 EXPORT_SYMBOL_FLAGS_STATIC_RESOLVER (0x20) from <mach-o/loader.h>. That
-constant was added to the SDK headers *after* the 10.15 SDK — the 10.15
+constant was added to SDK headers after older SDKs such as 10.15 — the 10.15
 mach-o/loader.h defines the flags up to EXPORT_SYMBOL_FLAGS_STUB_AND_RESOLVER
 (0x10) but not STATIC_RESOLVER — so the TU fails to compile with
 "use of undeclared identifier 'EXPORT_SYMBOL_FLAGS_STATIC_RESOLVER'". (Its only
@@ -24,7 +25,7 @@ ANCHOR = '#include <mach-o/loader.h>'
 GUARD = [
     '#include <mach-o/loader.h>',
     '#ifndef EXPORT_SYMBOL_FLAGS_STATIC_RESOLVER',
-    '/* Mojave port (10.15 SDK): this constant was added to mach-o/loader.h in a',
+    '/* Mavericks port (older SDK, e.g. 10.15 fallback): this constant was added to mach-o/loader.h in a',
     ' * newer SDK; 0x20 is the value from that header. */',
     '#define EXPORT_SYMBOL_FLAGS_STATIC_RESOLVER 0x20',
     '#endif',

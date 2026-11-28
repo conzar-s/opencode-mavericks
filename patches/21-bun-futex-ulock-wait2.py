@@ -1,41 +1,35 @@
 #!/usr/bin/env python3
 """
-21-bun-futex-ulock-wait2.py — make bun's Darwin futex work on macOS < 11.0.1.
+21-bun-futex-ulock-wait2.py — make bun's Darwin futex work on OS X 10.9.
 
-Upstream hardcodes `supports_ulock_wait2 = true` (bun's deployment target is
-macOS 13+, so the private libSystem symbol __ulock_wait2, added in macOS
-11.0.1, is always present). A Mojave (10.14) binary must not reference
-__ulock_wait2 at all — a hard undefined reference would make dyld refuse to
-launch the process on macOS < 11 ("Symbol not found: __ulock_wait2") even if
-the branch is never taken.
+Upstream hardcodes `supports_ulock_wait2 = true` and links all three private
+libSystem symbols (`__ulock_wait2`, `__ulock_wait`, `__ulock_wake`). The oldest
+one is macOS 11.0.1+, and the other two appeared in macOS 10.12. A binary
+linked for 10.9 must not have ANY of them as undefined symbols: dyld resolves
+lazy imports at process start and would refuse to launch with "Symbol not
+found" before a fallback could run.
 
-This patch resolves __ulock_wait2 at runtime via bun_sys::dlsym_with_handle!
-(the same once-cached mechanism used for DNSServiceGetAddrInfoEx, which is
-absent on macOS 12) and keeps the existing __ulock_wait (10.12+) fallback
-path: on macOS < 11 dlsym returns None, so every futex wait uses __ulock_wait
-without ever emitting the post-10.14 symbol reference. An ENOSYS from
-__ulock_wait2 (e.g. a syscall filter) also falls through to __ulock_wait,
-mirroring memfd_create's latched-ENOSYS pattern.
+This patch therefore:
 
-It touches two files:
+  * bun/src/sys/lib.rs — deletes the extern declarations and inline wrappers
+    for all three symbols. Leaving even an unused `#[inline] pub` wrapper can
+    emit a hard relocation from the Rust staticlib. `UL::bits` is made public
+    so the runtime-resolved function pointers can take the packed u32 flags.
 
-  * bun/src/sys/lib.rs — DELETE the `__ulock_wait2_raw` extern and the
-    `pub unsafe fn __ulock_wait2` wrapper. House rule for private symbols that
-    must not exist on older OSes is "dlsym-only, no extern decl" (cf.
-    DNSServiceGetAddrInfoEx); leaving the `#[inline] pub` wrapper in the
-    staticlib could still emit a hard undefined reference. Also relax
-    `UL::bits` from `pub(crate)` to `pub` so bun_threading can encode the raw
-    u32 operation bits for the resolved function pointer (the raw symbol's
-    first arg is u32, not the `UL` struct).
-
-  * bun/src/threading/Futex.rs — resolve the fn pointer once, gate the wait2
-    branch on it, fall back to __ulock_wait when dlsym is None, and treat
-    ENOSYS from wait2 like memfd_create does.
+  * bun/src/threading/Futex.rs — resolves all three symbols with
+    `bun_sys::dlsym_with_handle!`, uses wait2 when present (10.12 fallback to
+    wait when it is not), and when neither private syscall is available uses a
+    pthread mutex/condvar registry keyed by futex address. The fallback keeps
+    wake/wait ordering, broadcast, timeouts, and spurious-wake semantics.
 
 Idempotent; verifies its own invariants.
 """
+import re
 import sys
 import pathlib
+
+LIB_MARKER = "MCAVERICKS_FUTEX_ULOCK_RUNTIME_ONLY"
+FUTEX_MARKER = "MAVERICKS_FUTEX_CONDVAR_FALLBACK"
 
 # ── bun/src/sys/lib.rs ─────────────────────────────────────────────────────
 def patch_lib(path):
@@ -43,246 +37,409 @@ def patch_lib(path):
     src = p.read_text()
     applied = 0
 
-    # L1) Comment + remove the __ulock_wait2 raw extern decl.
-    OLD_RAW = (
-        "        // Private libSystem symbols (stable since 10.12; `__ulock_wait2` since 11.0).\n"
-        '        #[link_name = "__ulock_wait"]\n'
-        "        fn __ulock_wait_raw(\n"
-        "            operation: u32,\n"
-        "            addr: *const c_void,\n"
-        "            value: u64,\n"
-        "            timeout_us: u32,\n"
-        "        ) -> core::ffi::c_int;\n"
-        '        #[link_name = "__ulock_wait2"]\n'
-        "        fn __ulock_wait2_raw(\n"
-        "            operation: u32,\n"
-        "            addr: *const c_void,\n"
-        "            value: u64,\n"
-        "            timeout_ns: u64,\n"
-        "            value2: u64,\n"
-        "        ) -> core::ffi::c_int;\n"
+    # Delete the private-symbol extern block. The comment anchor is specific to
+    # the ulock block, so no other `unsafe extern "C"` block can be caught.
+    extern_re = re.compile(
+        r'    unsafe extern "C" \{\n'
+        r'        // Private libSystem symbols[^\n]*\n'
+        r'.*?'
+        r'^    \}\n',
+        re.S | re.M,
     )
-    NEW_RAW = (
-        "        // Private libSystem symbols (stable since 10.12). `__ulock_wait2` is\n"
-        "        // macOS 11.0.1+ so it is resolved at runtime, never linked directly.\n"
-        '        #[link_name = "__ulock_wait"]\n'
-        "        fn __ulock_wait_raw(\n"
-        "            operation: u32,\n"
-        "            addr: *const c_void,\n"
-        "            value: u64,\n"
-        "            timeout_us: u32,\n"
-        "        ) -> core::ffi::c_int;\n"
-    )
-    if 'fn __ulock_wait2_raw' not in src:
-        print("lib.rs: __ulock_wait2_raw already removed — OK")
-    else:
-        if src.count(OLD_RAW) != 1:
-            print(f"ERROR: lib.rs expected exactly one __ulock_wait2_raw anchor; found {src.count(OLD_RAW)}", file=sys.stderr)
+    if re.search(r'#\[link_name = "__ulock', src):
+        src, n = extern_re.subn(
+            "    // Mavericks port: every __ulock_* private libSystem symbol is\n"
+            "    // resolved at runtime by threading::Futex. No extern declaration\n"
+            "    // may remain here: even an unused one emits a dyld-visible import.\n",
+            src,
+            count=1,
+        )
+        if n != 1:
+            print("ERROR: lib.rs ulock extern block did not match exactly once", file=sys.stderr)
             sys.exit(1)
-        src = src.replace(OLD_RAW, NEW_RAW)
-        applied += 1
+        applied += n
 
-    # L2) Remove the __ulock_wait2 wrapper fn (its body is the only thing that
-    #     could emit a relocation for the symbol).
-    OLD_WRAP = (
-        "    /// # Safety\n"
-        "    /// See `__ulock_wait`.\n"
-        "    #[inline]\n"
-        "    pub unsafe fn __ulock_wait2(\n"
-        "        flags: UL,\n"
-        "        addr: *const c_void,\n"
-        "        value: u64,\n"
-        "        timeout_ns: u64,\n"
-        "        value2: u64,\n"
-        "    ) -> i32 {\n"
-        "        // SAFETY: caller contract (`# Safety` above) — `addr` is a live futex word.\n"
-        "        unsafe { __ulock_wait2_raw(flags.bits(), addr, value, timeout_ns, value2) }\n"
-        "    }\n"
+    # Delete all three inline wrappers. This regex covers both the pristine
+    # tree (three wrappers) and an already-partially-patched tree from the
+    # earlier wait2-only patch (two wrappers).
+    wrapper_re = re.compile(
+        r'    /// # Safety\n'
+        r'    /// `addr` must point to readable memory of at least 4 bytes \(the futex word\)\.\n'
+        r'.*?'
+        r'unsafe \{ __ulock_wake_raw\(flags\.bits\(\), addr, wake_value\) \}\n'
+        r'    \}\n',
+        re.S,
     )
-    if "pub unsafe fn __ulock_wait2(" not in src:
-        print("lib.rs: __ulock_wait2 wrapper already removed — OK")
-    else:
-        if src.count(OLD_WRAP) != 1:
-            print(f"ERROR: lib.rs expected exactly one __ulock_wait2 wrapper anchor; found {src.count(OLD_WRAP)}", file=sys.stderr)
+    if re.search(r'pub unsafe fn __ulock_(?:wait|wait2|wake)\(', src):
+        src, n = wrapper_re.subn("", src, count=1)
+        if n != 1:
+            print("ERROR: lib.rs ulock wrapper block did not match exactly once", file=sys.stderr)
             sys.exit(1)
-        src = src.replace(OLD_WRAP, "")
-        applied += 1
+        applied += n
 
-    # L3) UL::bits: pub(crate) → pub (bun_threading encodes the raw u32 op).
-    #     Keys on the UL-specific body (`self.op as u32`) — COPYFILE's bits fn
-    #     is already `pub` (its body starts `self.acl as u32`) and must not be
-    #     mistaken for the anchor.
-    OLD_BITS = (
+    # UL::bits: pub(crate) → pub (Futex.rs encodes the raw u32 operation bits).
+    old_bits = (
         "        #[inline]\n"
         "        pub(crate) const fn bits(self) -> u32 {\n"
-        "            (self.op as u32)\n"
+        "            (self.op as u32)"
     )
-    NEW_BITS = (
+    new_bits = (
         "        #[inline]\n"
         "        pub const fn bits(self) -> u32 {\n"
-        "            (self.op as u32)\n"
+        "            (self.op as u32)"
     )
-    if "pub(crate) const fn bits(self) -> u32 {\n            (self.op as u32)" in src:
-        if src.count(OLD_BITS) != 1:
-            print(f"ERROR: lib.rs expected exactly one UL::bits anchor; found {src.count(OLD_BITS)}", file=sys.stderr)
+    if old_bits in src:
+        if src.count(old_bits) != 1:
+            print("ERROR: lib.rs expected exactly one UL::bits anchor", file=sys.stderr)
             sys.exit(1)
-        src = src.replace(OLD_BITS, NEW_BITS)
+        src = src.replace(old_bits, new_bits)
         applied += 1
-    elif "pub const fn bits(self) -> u32 {\n            (self.op as u32)" in src:
-        print("lib.rs: UL::bits already public — OK")
-    else:
+    elif new_bits not in src:
         print("ERROR: lib.rs UL::bits anchor not found", file=sys.stderr)
         sys.exit(1)
 
-    # Invariants for lib.rs.
+    if LIB_MARKER not in src:
+        marker = (
+            "    // " + LIB_MARKER + ": all __ulock_* symbols are dlsym-only.\n"
+            "    // A hard import makes OS X 10.9's dyld reject the process at launch.\n"
+        )
+        anchor = "    /// Darwin `struct kevent64_s` (extended kevent with 2-slot `ext[]`).\n"
+        if src.count(anchor) != 1:
+            print("ERROR: lib.rs kevent64 anchor not found", file=sys.stderr)
+            sys.exit(1)
+        src = src.replace(anchor, marker + anchor)
+        applied += 1
+
     errs = []
-    if "__ulock_wait2_raw" in src:
-        errs.append("__ulock_wait2_raw extern still present")
-    if "pub unsafe fn __ulock_wait2(" in src:
-        errs.append("__ulock_wait2 wrapper still present")
-    if src.count('#[link_name = "__ulock_wait"]') != 1:
-        errs.append("expected exactly one __ulock_wait link_name")
-    if "pub const fn bits(self) -> u32 {\n            (self.op as u32)" not in src:
+    if LIB_MARKER not in src:
+        errs.append("runtime-only marker missing")
+    for needle in (
+        '#[link_name = "__ulock',
+        "fn __ulock_wait_raw",
+        "fn __ulock_wait2_raw",
+        "fn __ulock_wake_raw",
+        "pub unsafe fn __ulock_wait(",
+        "pub unsafe fn __ulock_wait2(",
+        "pub unsafe fn __ulock_wake(",
+    ):
+        if needle in src:
+            errs.append("leftover " + needle)
+    if new_bits not in src:
         errs.append("UL::bits not public")
-    if "pub(crate) const fn bits(self) -> u32 {\n            (self.op as u32)" in src:
+    if old_bits in src:
         errs.append("UL::bits still pub(crate)")
     if errs:
         print("ERROR: lib.rs — " + "; ".join(errs), file=sys.stderr)
         sys.exit(1)
+
     p.write_text(src)
     return applied
 
 
 # ── bun/src/threading/Futex.rs ─────────────────────────────────────────────
+NEW_DARWIN_MODULE = r'''#[cfg(target_vendor = "apple")]
+mod darwin_impl {
+    use super::*;
+    use bun_core::time::NS_PER_US;
+    use bun_sys::darwin as c;
+    use core::ffi::{c_int, c_void};
+    use core::sync::atomic::AtomicUsize;
+    use std::collections::HashMap;
+    use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, Weak};
+    use std::time::{Duration, Instant};
+
+    // MAVERICKS_FUTEX_CONDVAR_FALLBACK: OS X 10.9 has none of the private
+    // __ulock_* symbols. Resolve all three at runtime; if even __ulock_wait /
+    // __ulock_wake are absent, use a pthread mutex/condvar keyed by address.
+    type UlockWait2Fn = unsafe extern "C" fn(u32, *const c_void, u64, u64, u64) -> c_int;
+    type UlockWaitFn = unsafe extern "C" fn(u32, *const c_void, u64, u32) -> c_int;
+    type UlockWakeFn = unsafe extern "C" fn(u32, *const c_void, u64) -> c_int;
+
+    fn resolve_ulock_wait2() -> Option<UlockWait2Fn> {
+        // dlsym_with_handle! caches per (type, name) — a None stays cached.
+        bun_sys::dlsym_with_handle!(UlockWait2Fn, "__ulock_wait2", Some(libc::RTLD_DEFAULT))
+    }
+
+    fn resolve_ulock_wait() -> Option<UlockWaitFn> {
+        bun_sys::dlsym_with_handle!(UlockWaitFn, "__ulock_wait", Some(libc::RTLD_DEFAULT))
+    }
+
+    fn resolve_ulock_wake() -> Option<UlockWakeFn> {
+        bun_sys::dlsym_with_handle!(UlockWakeFn, "__ulock_wake", Some(libc::RTLD_DEFAULT))
+    }
+
+    // ── 10.9 fallback: one condvar per futex address ──────────────────────
+    #[derive(Default)]
+    struct FallbackState {
+        // The mutex covers the value check and the generation increment, so a
+        // wake cannot slip between "value still equals expect" and condvar wait.
+        gate: Mutex<u64>,
+        condvar: Condvar,
+        waiters: AtomicUsize,
+    }
+
+    static FALLBACK_STATES: OnceLock<Mutex<HashMap<usize, Weak<FallbackState>>>> = OnceLock::new();
+
+    fn registry() -> &'static Mutex<HashMap<usize, Weak<FallbackState>>> {
+        FALLBACK_STATES.get_or_init(|| Mutex::new(HashMap::new()))
+    }
+
+    fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+        mutex.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    struct FallbackWaiter {
+        key: usize,
+        state: Arc<FallbackState>,
+    }
+
+    impl FallbackWaiter {
+        fn new(key: usize) -> Self {
+            let mut map = lock(registry());
+            map.retain(|_, weak| weak.strong_count() > 0);
+            let state = match map.get(&key).and_then(|weak| weak.upgrade()) {
+                Some(state) => state,
+                None => {
+                    let state = Arc::new(FallbackState::default());
+                    map.insert(key, Arc::downgrade(&state));
+                    state
+                }
+            };
+            state.waiters.fetch_add(1, Ordering::AcqRel);
+            Self { key, state }
+        }
+    }
+
+    impl Drop for FallbackWaiter {
+        fn drop(&mut self) {
+            if self.state.waiters.fetch_sub(1, Ordering::AcqRel) == 1 {
+                let mut map = lock(registry());
+                let stale = map.get(&self.key).map_or(false, |weak| {
+                    weak.upgrade().map_or(true, |state| !Arc::ptr_eq(&state, &self.state))
+                });
+                if stale {
+                    map.remove(&self.key);
+                }
+            }
+        }
+    }
+
+    fn fallback_wait(ptr: &AtomicU32, expect: u32, timeout: Option<u64>) -> Result<(), TimeoutError> {
+        let key = ptr.as_ptr() as usize;
+        let waiter = FallbackWaiter::new(key);
+        let started = timeout.map(|_| Instant::now());
+        let mut gate = lock(&waiter.state.gate);
+
+        loop {
+            if ptr.load(Ordering::SeqCst) != expect {
+                return Ok(());
+            }
+            let observed = *gate;
+
+            gate = if let (Some(timeout_ns), Some(started)) = (timeout, started) {
+                let elapsed = started.elapsed().as_nanos();
+                let remaining = (timeout_ns as u128).saturating_sub(elapsed);
+                if remaining == 0 {
+                    return Err(TimeoutError::Timeout);
+                }
+                let duration = Duration::from_nanos(remaining.min(u64::MAX as u128) as u64);
+                let (next, result) = waiter
+                    .state
+                    .condvar
+                    .wait_timeout(gate, duration)
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                if result.timed_out() {
+                    if ptr.load(Ordering::SeqCst) != expect || *next != observed {
+                        return Ok(());
+                    }
+                    return Err(TimeoutError::Timeout);
+                }
+                next
+            } else {
+                waiter
+                    .state
+                    .condvar
+                    .wait(gate)
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+            };
+
+            // A wake is a legitimate return even when the word was not changed
+            // (wake_raw is used for words the woken side may already have freed).
+            if *gate != observed {
+                return Ok(());
+            }
+        }
+    }
+
+    fn fallback_wake(ptr: *const AtomicU32, max_waiters: u32) {
+        let key = ptr as usize;
+        let state = {
+            let map = lock(registry());
+            map.get(&key).and_then(|weak| weak.upgrade())
+        };
+        let Some(state) = state else { return; };
+
+        let mut gate = lock(&state.gate);
+        *gate = gate.wrapping_add(1);
+        if max_waiters > 1 {
+            state.condvar.notify_all();
+        } else {
+            state.condvar.notify_one();
+        }
+    }
+
+    pub(super) fn wait(
+        ptr: &AtomicU32,
+        expect: u32,
+        timeout: Option<u64>,
+    ) -> Result<(), TimeoutError> {
+        let ulock_wait2 = resolve_ulock_wait2();
+        let ulock_wait = resolve_ulock_wait();
+
+        let mut timeout_ns: u64 = 0;
+        if let Some(delay) = timeout {
+            debug_assert!(delay != 0); // handled by timedWait()
+            timeout_ns = delay;
+        }
+
+        // __ulock_wait uses a u32 microsecond timeout (0 = infinite). Cap long
+        // waits and remember that we did so, so ETIMEDOUT is not reported as a
+        // real user-visible timeout.
+        let mut timeout_overflowed = false;
+        let addr: *const c_void = ptr.as_ptr().cast();
+        let flags = c::UL {
+            op: c::ULOp::COMPARE_AND_WAIT,
+            no_errno: true,
+            ..Default::default()
+        };
+
+        let status = unsafe {
+            'blk: {
+                if let Some(wait2) = ulock_wait2 {
+                    let rc = wait2(flags.bits(), addr, expect as u64, timeout_ns, 0);
+                    // ENOSYS from a syscall filter is not a real error.
+                    if rc != -libc::ENOSYS {
+                        break 'blk Some(rc);
+                    }
+                }
+
+                if let Some(wait) = ulock_wait {
+                    let timeout_us = match u32::try_from(timeout_ns / NS_PER_US) {
+                        Ok(value) => value,
+                        Err(_) => {
+                            timeout_overflowed = true;
+                            u32::MAX
+                        }
+                    };
+                    let rc = wait(flags.bits(), addr, expect as u64, timeout_us);
+                    if rc != -libc::ENOSYS {
+                        break 'blk Some(rc);
+                    }
+                }
+
+                // No private ulock syscall on this OS: use the condvar fallback.
+                break 'blk None;
+            }
+        };
+
+        let Some(status) = status else {
+            return fallback_wait(ptr, expect, timeout);
+        };
+
+        if status >= 0 {
+            return Ok(());
+        }
+        // ULF_NO_ERRNO: kernel returns `-errno` directly.
+        match c::E::from_raw((-status) as u16) {
+            c::E::EINTR => Ok(()),
+            c::E::EFAULT => Ok(()),
+            c::E::ETIMEDOUT => {
+                debug_assert!(timeout.is_some());
+                if !timeout_overflowed {
+                    return Err(TimeoutError::Timeout);
+                }
+                Ok(())
+            }
+            e if e == c::E::from_raw(libc::ENOSYS as u16) => fallback_wait(ptr, expect, timeout),
+            _ => panic!("Unexpected ulock wait return code"),
+        }
+    }
+
+    pub(super) fn wake(ptr: *const AtomicU32, max_waiters: u32) {
+        let wake = resolve_ulock_wake();
+        let Some(wake) = wake else {
+            fallback_wake(ptr, max_waiters);
+            return;
+        };
+
+        let flags = c::UL {
+            op: c::ULOp::COMPARE_AND_WAIT,
+            no_errno: true,
+            wake_all: max_waiters > 1,
+            ..Default::default()
+        };
+        let addr: *const c_void = ptr.cast();
+
+        loop {
+            let status = unsafe { wake(flags.bits(), addr, 0) };
+            if status >= 0 {
+                return;
+            }
+            match c::E::from_raw((-status) as u16) {
+                c::E::EINTR => continue,
+                c::E::ENOENT => return,
+                e if e == c::E::from_raw(libc::ENOSYS as u16) => {
+                    fallback_wake(ptr, max_waiters);
+                    return;
+                }
+                c::E::EFAULT => panic!("ulock wake returned EFAULT unexpectedly"),
+                c::E::EALREADY => panic!("ulock wake returned EALREADY unexpectedly"),
+                _ => panic!("Unexpected ulock wake return code"),
+            }
+        }
+    }
+}
+'''
+
 def patch_futex(path):
     p = pathlib.Path(path)
     src = p.read_text()
-    applied = 0
 
-    if "resolve_ulock_wait2" in src:
-        if src.count("fn resolve_ulock_wait2()") == 1 and "let supports_ulock_wait2: bool = true;" not in src:
-            print("Futex.rs: already patched — OK")
-            return 0
-        print("ERROR: Futex.rs partially patched", file=sys.stderr)
+    if FUTEX_MARKER in src:
+        errs = []
+        for needle in ("c::__ulock_wait2(", "c::__ulock_wait(", "c::__ulock_wake("):
+            if needle in src:
+                errs.append("leftover call " + needle)
+        for needle in (
+            'dlsym_with_handle!(UlockWait2Fn, "__ulock_wait2"',
+            'dlsym_with_handle!(UlockWaitFn, "__ulock_wait"',
+            'dlsym_with_handle!(UlockWakeFn, "__ulock_wake"',
+            "fn fallback_wait(",
+            "fn fallback_wake(",
+        ):
+            if needle not in src:
+                errs.append("missing " + needle)
+        if errs:
+            print("ERROR: Futex.rs — " + "; ".join(errs), file=sys.stderr)
+            sys.exit(1)
+        print("Futex.rs: already patched — OK")
+        return 0
+
+    start_marker = '#[cfg(target_vendor = "apple")]\nmod darwin_impl {\n'
+    end_marker = "\n// https://man7.org/linux/man-pages/man2/futex.2.html"
+    if src.count(start_marker) != 1:
+        print(f"ERROR: Futex.rs expected exactly one darwin_impl; found {src.count(start_marker)}", file=sys.stderr)
+        sys.exit(1)
+    start = src.index(start_marker)
+    try:
+        end = src.index(end_marker, start)
+    except ValueError:
+        print("ERROR: Futex.rs darwin_impl end marker not found", file=sys.stderr)
         sys.exit(1)
 
-    # F1) Resolver before wait(), anchored on the darwin module header (the
-    #     bare `pub(super) fn wait(ptr, expect, timeout)` head is shared by the
-    #     windows/linux/freebsd impls — scoping via `mod darwin_impl {` +
-    #     `use bun_sys::darwin as c;` keeps this unique).
-    OLD_HEAD = (
-        "#[cfg(target_vendor = \"apple\")]\n"
-        "mod darwin_impl {\n"
-        "    use super::*;\n"
-        "    use bun_core::time::NS_PER_US;\n"
-        "    use bun_sys::darwin as c;\n"
-        "    use core::ffi::c_void;\n"
-        "\n"
-        "    pub(super) fn wait(\n"
-        "        ptr: &AtomicU32,\n"
-        "        expect: u32,\n"
-        "        timeout: Option<u64>,\n"
-        "    ) -> Result<(), TimeoutError> {"
-    )
-    NEW_HEAD = (
-        "#[cfg(target_vendor = \"apple\")]\n"
-        "mod darwin_impl {\n"
-        "    use super::*;\n"
-        "    use bun_core::time::NS_PER_US;\n"
-        "    use bun_sys::darwin as c;\n"
-        "    use core::ffi::c_void;\n"
-        "\n"
-        "    /// `__ulock_wait2` is a private libSystem symbol added in macOS 11.0.1;\n"
-        "    /// a Mojave (10.14) binary must not hard-reference it (dyld would refuse\n"
-        "    /// to launch on macOS < 11). Resolve at runtime; None on older systems\n"
-        "    /// routes futex waits through `__ulock_wait` (macOS 10.12+).\n"
-        "    type UlockWait2Fn = unsafe extern \"C\" fn(u32, *const c_void, u64, u64, u64) -> i32;\n"
-        "\n"
-        "    fn resolve_ulock_wait2() -> Option<UlockWait2Fn> {\n"
-        "        // dlsym_with_handle! caches per (type, name) — a None (macOS < 11.0.1)\n"
-        "        // stays cached, so the fallback path is free after the first call.\n"
-        "        bun_sys::dlsym_with_handle!(UlockWait2Fn, \"__ulock_wait2\", Some(libc::RTLD_DEFAULT))\n"
-        "    }\n"
-        "\n"
-        "    pub(super) fn wait(\n"
-        "        ptr: &AtomicU32,\n"
-        "        expect: u32,\n"
-        "        timeout: Option<u64>,\n"
-        "    ) -> Result<(), TimeoutError> {"
-    )
-    if src.count(OLD_HEAD) != 1:
-        print(f"ERROR: Futex.rs expected exactly one darwin wait() head; found {src.count(OLD_HEAD)}", file=sys.stderr)
-        sys.exit(1)
-    src = src.replace(OLD_HEAD, NEW_HEAD)
-    applied += 1
-
-    # F2) Replace the hardcoded support flag.
-    OLD_FLAG = (
-        "        // ulock_wait() uses 32-bit micro-second timeouts where 0 = INFINITE or no-timeout\n"
-        "        // ulock_wait2() uses 64-bit nano-second timeouts (with the same convention)\n"
-        "        // Bun's deployment target is macOS 13+, so ulock_wait2 is always available.\n"
-        "        let supports_ulock_wait2: bool = true;"
-    )
-    NEW_FLAG = (
-        "        // ulock_wait() uses 32-bit micro-second timeouts where 0 = INFINITE or no-timeout\n"
-        "        // ulock_wait2() uses 64-bit nano-second timeouts (with the same convention)\n"
-        "        // ulock_wait2 is macOS 11.0.1+; older systems resolve it at runtime\n"
-        "        // (dlsym -> None) and use the __ulock_wait fallback below.\n"
-        "        let ulock_wait2: Option<UlockWait2Fn> = resolve_ulock_wait2();"
-    )
-    if src.count(OLD_FLAG) != 1:
-        print(f"ERROR: Futex.rs expected exactly one supports flag; found {src.count(OLD_FLAG)}", file=sys.stderr)
-        sys.exit(1)
-    src = src.replace(OLD_FLAG, NEW_FLAG)
-    applied += 1
-
-    # F3) Call through the resolved pointer, falling back on ENOSYS.
-    OLD_CALL = (
-        "        let status = unsafe {\n"
-        "            'blk: {\n"
-        "                if supports_ulock_wait2 {\n"
-        "                    break 'blk c::__ulock_wait2(flags, addr, expect as u64, timeout_ns, 0);\n"
-        "                }\n"
-        "\n"
-        "                let timeout_us = match u32::try_from(timeout_ns / NS_PER_US) {"
-    )
-    NEW_CALL = (
-        "        let status = unsafe {\n"
-        "            'blk: {\n"
-        "                if let Some(wait2) = ulock_wait2 {\n"
-        "                    let rc = wait2(flags.bits(), addr, expect as u64, timeout_ns, 0);\n"
-        "                    // ENOSYS (e.g. a syscall filter) is not a real error: fall\n"
-        "                    // through to the __ulock_wait path, like memfd_create does.\n"
-        "                    if !(rc < 0 && c::E::from_raw((-rc) as u16) == c::E::ENOSYS) {\n"
-        "                        break 'blk rc;\n"
-        "                    }\n"
-        "                }\n"
-        "\n"
-        "                let timeout_us = match u32::try_from(timeout_ns / NS_PER_US) {"
-    )
-    if src.count(OLD_CALL) != 1:
-        print(f"ERROR: Futex.rs expected exactly one call block; found {src.count(OLD_CALL)}", file=sys.stderr)
-        sys.exit(1)
-    src = src.replace(OLD_CALL, NEW_CALL)
-    applied += 1
-
-    # Invariants for Futex.rs.
-    errs = []
-    if src.count("fn resolve_ulock_wait2()") != 1:
-        errs.append("expected exactly one resolve_ulock_wait2")
-    if "let supports_ulock_wait2: bool = true;" in src:
-        errs.append("hardcoded supports_ulock_wait2 still present")
-    if "c::__ulock_wait2(flags, addr" in src:
-        errs.append("direct (hard-linked) __ulock_wait2 call still present")
-    if src.count('"__ulock_wait2"') != 1:
-        errs.append("expected exactly one dlsym of __ulock_wait2")
-    if "wait2(flags.bits(), addr" not in src:
-        errs.append("missing flags.bits() call through the resolved fn")
-    if errs:
-        print("ERROR: Futex.rs — " + "; ".join(errs), file=sys.stderr)
-        sys.exit(1)
+    src = src[:start] + NEW_DARWIN_MODULE.rstrip("\n") + "\n" + src[end:]
     p.write_text(src)
-    return applied
+    return 1
 
 
 if len(sys.argv) != 3:

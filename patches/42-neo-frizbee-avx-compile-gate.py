@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 42-neo-frizbee-avx-compile-gate.py -- make the AVX backends disappear from the
-                                   Mojave build instead of proving they are safe.
+                                   Mavericks build instead of proving they are safe.
 
 THE PROBLEM
 ===========

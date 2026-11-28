@@ -5,9 +5,9 @@
 `posix_spawn_file_actions_addchdir_np` is the only way to make `posix_spawn(2)`
 start the child in a different working directory, and it is macOS 10.15+ only
 (`__API_AVAILABLE(macos(10.15))` in <spawn.h>). bun's spawn actions call it
-unconditionally on macOS (`spawn_sys/posix_spawn.rs`), so a Mojave binary
-carried a hard lazy import to a symbol Mojave's libSystem never exports: any
-spawn with a `cwd` would abort dyld resolution on 10.14 (Bun.spawn({cwd}),
+unconditionally on macOS (`spawn_sys/posix_spawn.rs`), so a Mavericks binary
+carried a hard lazy import to a symbol Mavericks' libSystem never exports: any
+spawn with a `cwd` would abort dyld resolution on 10.9 (Bun.spawn({cwd}),
 spawn_process, package-manager lifecycle — all routine opencode operations).
 
 Following the patch-21/27 house pattern, the extern becomes a runtime
@@ -51,7 +51,7 @@ REPL_EXTERN = '''    unsafe extern "C" {
 
     /// `posix_spawn_file_actions_addchdir_np` is macOS 10.15+ only; resolve it
     /// at runtime (house dlsym pattern) so the final binary has no hard import
-    /// that Mojave's libSystem can't satisfy, and let spawners probe whether a
+    /// that Mavericks' libSystem can't satisfy, and let spawners probe whether a
     /// spawn with a cwd must take the `posix_spawn_bun` path instead.
     type AddChdirFn =
         unsafe extern "C" fn(*mut libc::posix_spawn_file_actions_t, *const c_char) -> c_int;

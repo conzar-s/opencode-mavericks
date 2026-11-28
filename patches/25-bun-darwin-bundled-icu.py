@@ -8,10 +8,10 @@ right call on modern macOS, where the OS ships an ICU new enough to satisfy
 every API the JSC/WTF code references (the fork evaluates its ICU-version
 gates at COMPILE time against the header version in
 deps/WebKit/ICU/Headers, and ICU 74.2 headers were used). But the 10.15 SDK's
-icucore is ICU 65 and runtime icucore on Mojave is ICU 64: both lack the
-ICU-72-era symbols JSC uses (Intl.ListFormat, NumberRangeFormatter,
-Temporal/timezone helpers), so the final link fails and the binary could not
-run on Mojave even if it linked.
+icucore is ICU 65 and runtime icucore on Mavericks-era systems is ICU 64 or
+older: both lack the ICU-72-era symbols JSC uses (Intl.ListFormat,
+NumberRangeFormatter, Temporal/timezone helpers), so the final link fails and
+the binary could not run on Mavericks even if it linked.
 
 The recipe (build-icu-mojave.sh) therefore builds ICU 74.2 — the exact
 version the WebKit headers describe — statically with the data packaged into
@@ -51,7 +51,7 @@ REPLACEMENT = """  if (cfg.darwin) {
     // resolv: DNS resolution (getaddrinfo et al).
     const bundledIcuRoot = process.env.BUN_MACOS_ICU_ROOT;
     if (bundledIcuRoot) {
-      // Mojave port: the SDK's system icucore cannot provide the ICU-72+ API
+      // Mavericks port: the SDK's system icucore cannot provide the ICU-72+ API
       // surface JSC needs (see build-icu-mojave.sh). Link the bundled static
       // ICU 74.2 build instead — same ordering as the Linux system-ICU case.
       libs.push(

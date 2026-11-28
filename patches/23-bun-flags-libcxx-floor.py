@@ -6,9 +6,9 @@
 bun's unix release flags end with a bare `-Werror` (flags.ts, "Warnings-as-
 errors (unix)" record). LLVM's libc++ vendors a `#warning "The selected
 platform is no longer supported by libc++."` (__configuration/availability.h)
-that fires whenever MAC_OS_X_VERSION_MIN_REQUIRED < 110000 — i.e. any Mojave-
+that fires whenever MAC_OS_X_VERSION_MIN_REQUIRED < 110000 — i.e. any Mavericks-
 era target. The message is advisory: libc++ 22 still compiles and links for
-10.14 fine (WebKit's own build emits the same warning benignly). Under bun's
+10.9 fine (WebKit's own build emits the same warning benignly). Under bun's
 bare -Werror it becomes fatal on every C++ TU, so downgrade just that one
 diagnostic group, after -Werror so it wins.
 
@@ -40,11 +40,11 @@ if src.count(ANCHOR) != 1:
 
 REPLACEMENT = """      "-Wno-character-conversion",
       "-Werror",
-      // Mojave port (deployment target < 11.0): libc++ emits an advisory
+      // Mavericks port (deployment target < 11.0): libc++ emits an advisory
       // #warning "The selected platform is no longer supported by libc++" when
       // MAC_OS_X_VERSION_MIN_REQUIRED < 110000; the bare -Werror above would
       // make it fatal on every TU. It is cosmetic — libc++ still works for
-      // 10.14 targets — so downgrade just that diagnostic, after -Werror.
+      // 10.9 targets — so downgrade just that diagnostic, after -Werror.
       "-Wno-error=#warnings",
     ],
 """

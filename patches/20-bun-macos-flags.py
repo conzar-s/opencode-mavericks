@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """
 20-bun-macos-flags.py — make bun's native macOS build configure-able for a
-Mojave (10.14) deployment target.
+Mavericks (10.9) deployment target.
 
 Upstream bun 1.4.x assumes macOS 13+ on macOS:
   * MIN_OSX_DEPLOYMENT_TARGET = "13.0" is a const (used as the CI floor and
     as the auto-detected target), and detectMacosSdk() throws when the
-    installed SDK is older than it — so a Mojave/Catalina-era SDK host could
-    never even configure.
+    installed SDK is older than it — so a host building for Mavericks with
+    an older SDK could never even configure.
   * resolveConfig() only honors --macos-sdk / MACOS_SDK_PATH when cross
     compiling from a non-darwin host; native darwin builds always use the
     Xcode-installed SDK as -isysroot, so you could not link against an old
@@ -35,7 +35,7 @@ applied = 0
 OLD_FLOOR = 'const MIN_OSX_DEPLOYMENT_TARGET = "13.0";'
 NEW_FLOOR = (
     "// Minimum macOS SDK version we support. Backports that target older macOS\n"
-    "// (e.g. Mojave 10.14) relax this via BUN_MIN_OSX_DEPLOYMENT_TARGET;\n"
+    "// (e.g. Mavericks 10.9) relax this via BUN_MIN_OSX_DEPLOYMENT_TARGET;\n"
     "// upstream default stays 13.0.\n"
     'const MIN_OSX_DEPLOYMENT_TARGET = process.env.BUN_MIN_OSX_DEPLOYMENT_TARGET ?? "13.0";'
 )
@@ -62,7 +62,7 @@ OLD_FLOOR_CHECK = """  // Floor at minimum
   }"""
 NEW_FLOOR_CHECK = """  // Floor at minimum. BUN_MIN_OSX_DEPLOYMENT_TARGET (see the floor const)
   // relaxes this: an old-SDK host then clamps up to the floor instead of
-  // erroring, so a Mojave-era toolchain can still configure.
+  // erroring, so a Mavericks-era toolchain can still configure.
   if (compareVersionStrings(osxDeploymentTarget, MIN_OSX_DEPLOYMENT_TARGET) < 0) {
     if (process.env.BUN_MIN_OSX_DEPLOYMENT_TARGET === undefined) {
       throw new BuildError(
@@ -90,8 +90,8 @@ NEW_NATIVE = """  if (darwin && host.os === "darwin") {
     ({ osxDeploymentTarget, osxSysroot } = detectMacosSdk(ci));
     if (partial.osxDeploymentTarget !== undefined) osxDeploymentTarget = partial.osxDeploymentTarget;
     // Native darwin builds normally use the Xcode-installed SDK. Allow an
-    // explicit --macos-sdk to switch to an older SDK (Mojave backports link
-    // against a 10.15 SDK while targeting 10.14) — same resolution the
+    // explicit --macos-sdk to switch to an older SDK (Mavericks backports may
+    // link against a 10.15 fallback while targeting 10.9) — same resolution the
     // cross branch uses below.
     if (partial.macosSdk !== undefined) {
       osxSysroot = resolveMacosSdkPath(partial.macosSdk, cacheDir, cwd);

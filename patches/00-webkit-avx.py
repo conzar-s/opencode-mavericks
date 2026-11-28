@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 00-webkit-avx.py — make oven-sh/WebKit's MacroAssemblerX86_64.cpp support
-x86_64 Macs WITHOUT AVX (e.g. MacPro3,1 / Penryn-era Macs running Mojave).
+x86_64 Macs WITHOUT AVX (e.g. MacPro3,1 / Penryn-era Macs running Mavericks).
 
 Upstream Darwin code assumed "all x86_64 Macs have AVX": collectCPUFeatures()
 hardcoded s_avxCheckState = Set, the base Masm probe trampoline was built with

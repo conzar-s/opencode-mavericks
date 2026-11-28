@@ -7,7 +7,7 @@ registers the WESTMERE (SSE4.2) implementation and compiles the scalar FALLBACK
 implementation out (SIMDUTF_CAN_ALWAYS_RUN_WESTMERE forces
 SIMDUTF_IMPLEMENTATION_FALLBACK to 0). Runtime CPU-dispatch then finds no
 supported implementation on SSE4.1-and-older CPUs -- exactly this port's
-no-AVX Mojave target (Core 2 / Penryn) -- so every simdutf call lands on the
+no-AVX Mavericks target (Core 2 / Penryn) -- so every simdutf call lands on the
 "unsupported" singleton, which returns error_code::OTHER for the *_with_errors
 APIs, false for validate_*, and 0 for every length/conversion function. bun's
 Rust code trusts those results: first_non_ascii_usize() reads OTHER's count==0

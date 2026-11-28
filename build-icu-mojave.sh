@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# build-icu-mojave.sh — build a static ICU 74.2 for the Mojave port.
+# build-icu-mojave.sh — build a static ICU 74.2 for the Mavericks port.
 #
 # The final bun/opencode binary links the SYSTEM ICU on macOS (bun.ts
 # systemLibs: -licucore). That works only when the SDK's ICU exports what the
 # JSC/WTF code references. The port builds WebKit against the UNICODE 74.2
 # headers (the generated deps/WebKit/ICU/Headers, copied from the host SDK's
-# /usr/include/unicode — the 10.15 SDK ships none), and JSC's Intl/Temporal
+# /usr/include/unicode — the SDK used here ships none), and JSC's Intl/Temporal
 # code calls ICU-72-era APIs (ulistfmt_openForType, unumrf_*, ubrk_clone,
 # ucal_getTimeZoneOffsetFromLocal, ...) that the system icucore on old macOS
 # cannot supply. So this builds the ICU 74.2 library that the headers
@@ -22,18 +22,20 @@
 #
 # Usage: ./build-icu-mojave.sh            (SDK defaults to $WORK/.sdks/...)
 #   env overrides:
-#     MOJAVE_SDK     path to the macOS SDK (default $WORK/.sdks/MacOSX10.15.sdk)
+#     MOJAVE_SDK     path to the macOS SDK (default $WORK/.sdks/MacOSX10.9.sdk)
 #     ICU_OUT        install prefix (default $WORK/.icu-74.2)
 #     ICUTGZ         cached tarball (default $ICU_OUT/icu4c-74_2-src.tgz)
-#     MOJAVE_TARGET  deployment target (default 10.14)
+#     MOJAVE_TARGET  deployment target (default 10.9; Mavericks)
+#     CC/CXX/NM      explicit compiler/nm paths (these always win)
+#     BUN_TOOLCHAIN_LLVM  LLVM prefix used only for the CC/CXX/NM defaults
 
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 WORK="${WORKDIR:-$SCRIPT_DIR}"
 ICU_OUT="${ICU_OUT:-$WORK/.icu-74.2}"
-MOJAVE_SDK="${MOJAVE_SDK:-$WORK/.sdks/MacOSX10.15.sdk}"
-MOJAVE_TARGET="${MOJAVE_TARGET:-10.14}"
+MOJAVE_SDK="${MOJAVE_SDK:-$WORK/.sdks/MacOSX10.9.sdk}"
+MOJAVE_TARGET="${MOJAVE_TARGET:-10.9}"
 ICUTGZ="${ICUTGZ:-$ICU_OUT/icu4c-74_2-src.tgz}"
 # SHA-256 of icu4c-74_2-src.tgz (https://github.com/unicode-org/icu/releases/download/release-74-2/):
 ICU_SHA256="68db082212a96d6f53e35d60f47d38b962e9f9d207a74cfac78029ae8ff5e08c"
@@ -41,6 +43,18 @@ RUN="${RUN:-}"
 
 step() { printf "\n=== %s ===\n" "$*"; }
 die() { printf "ERROR: %s\n" "$*" >&2; exit 1; }
+
+# LLVM lookup for DEFAULTS only. CI sets BUN_TOOLCHAIN_LLVM; otherwise try
+# Intel Homebrew (/usr/local) then Apple Silicon Homebrew (/opt/homebrew),
+# and finally the tool on PATH. Explicit CC/CXX/NM overrides win below.
+llvm_tool() {
+  local tool="$1" root
+  for root in "${BUN_TOOLCHAIN_LLVM:-}" /usr/local/opt/llvm@22 /opt/homebrew/opt/llvm@22; do
+    [ -n "$root" ] || continue
+    [ -x "$root/bin/$tool" ] && { printf '%s\n' "$root/bin/$tool"; return 0; }
+  done
+  command -v "$tool" 2>/dev/null || true
+}
 
 [ -d "$MOJAVE_SDK" ] || die "SDK not found at $MOJAVE_SDK"
 
@@ -52,7 +66,7 @@ mkdir -p "$ICU_OUT"
 # archives must carry no C++-exception runtime refs (U ___gxx_personality_v0
 # and friends — bun links -fno-exceptions and flags those as forbidden
 # imports in the final binary).
-NM_BIN="${NM:-/usr/local/opt/llvm@22/bin/llvm-nm}"
+NM_BIN="${NM:-$(llvm_tool llvm-nm)}"
 if [ -f "$ICU_OUT/lib/libicuuc.a" ] && [ -f "$ICU_OUT/lib/libicui18n.a" ] && [ -f "$ICU_OUT/lib/libicudata.a" ]; then
   if command -v "$NM_BIN" >/dev/null 2>&1; then
     if "$NM_BIN" "$ICU_OUT/lib/libicuuc.a" 2>/dev/null | grep -qw '_ubrk_clone' \
@@ -85,8 +99,9 @@ mkdir -p "$ICU_OUT/src"
 tar xzf "$ICUTGZ" -C "$ICU_OUT/src" || die "extract failed"
 cd "$ICU_OUT/src/icu/source" || die "src tree missing"
 
-CC="${CC:-/usr/local/opt/llvm@22/bin/clang}"
-CXX="${CXX:-/usr/local/opt/llvm@22/bin/clang++}"
+CC="${CC:-$(llvm_tool clang)}"
+CXX="${CXX:-$(llvm_tool clang++)}"
+[ -n "$CC" ] && [ -n "$CXX" ] || die "no clang/clang++ found (set CC/CXX or BUN_TOOLCHAIN_LLVM)"
 # --disable-renaming: keep the C API symbols suffix-less. The WebKit headers
 # set U_DISABLE_RENAMING, so JSC references plain ubrk_clone & co; a default
 # ICU build exports them as ubrk_clone_74 and the final link fails. Put the

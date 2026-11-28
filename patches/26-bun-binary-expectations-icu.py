@@ -5,7 +5,7 @@ bundled ICU is linked.
 
 verify-binary.ts checks the FINAL Mach-O's load commands through
 binary-expectations.ts. The darwin expectations pin an EXACT set of system
-imports, including /usr/lib/libicucore.A.dylib. When the Mojave recipe links
+imports, including /usr/lib/libicucore.A.dylib. When the Mavericks recipe links
 the bundled static ICU instead (patch 25, BUN_MACOS_ICU_ROOT set), the binary
 has no icucore load command at all — the check would warn on every build.
 Make the icucore expectation conditional on the same env var so the bundled

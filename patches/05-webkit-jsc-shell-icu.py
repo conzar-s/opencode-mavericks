@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """\
 05-webkit-jsc-shell-icu.py — let the JSC dev shells (bin/jsc, bin/mya,
-bin/testFFI) link against Apple's MacOSX10.15.sdk.
+bin/testFFI) link against an older SDK (e.g. the MacOSX10.15.sdk fallback).
 
 JSC's Intl/Temporal code references ICU-72+ C APIs that the 10.15 SDK's system
 libicucore does not export — ulistfmt_openForType, unumrf_close/Result,
@@ -15,7 +15,7 @@ These shells are build-only for this port: the shipped artifact is the
 with the same SDK, so all the new symbols exist there). Let the linker leave
 any still-unresolved symbols (ICU + the external-mimalloc mi_* in mya, whose
 link line upstream never gained the mimalloc-obj append) as runtime lookups
-instead of failing the link. The shells are never run on Mojave.
+instead of failing the link. The shells are never run on Mavericks.
 
 Directory-local: everything add_link_options() touches here is a dev shell.
 The three static archives (libWTF/libJavaScriptCore/libbmalloc) keep their
@@ -31,11 +31,11 @@ ANCHOR = 'set(jsc_SOURCES ../jsc.cpp ../tools/JSDollarVMShell.cpp)'
 
 GUARD = [
     'if (APPLE)',
-    '    # Mojave port (10.15 SDK): JSC Intl/Temporal needs ICU-72+ symbols that the',
+    '    # Mavericks port (older SDK, e.g. 10.15 fallback): JSC Intl/Temporal needs ICU-72+ symbols that the',
     '    # 10.15 system libicucore does not export, so the dev shells in this',
     '    # directory cannot link against it. They are build-only here (the opencode',
     "    # binary links Bun's own bundled ICU), so allow unresolved symbols instead of",
-    '    # failing the link. Never run on Mojave.',
+    '    # failing the link. Never run on Mavericks.',
     '    add_link_options(-Wl,-undefined,dynamic_lookup)',
     'endif ()',
     '',

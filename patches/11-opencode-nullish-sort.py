@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 11-opencode-nullish-sort.py — nullish-safe environment-reference sort
-(backport of a runtime crash fix, independent of the Mojave work).
+(backport of a runtime crash fix, independent of the Mavericks work).
 
 On project data whose reference `name` failed to resolve (entries carrying
 undefined fields), `toSorted((a, b) => a.name.localeCompare(b.name))` throws

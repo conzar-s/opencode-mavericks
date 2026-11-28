@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """
-04-webkit-sdk105-msg-nosignal.py — provide MSG_NOSIGNAL for the 10.15 SDK in
-JSC's remote-inspector socket transport.
+04-webkit-sdk105-msg-nosignal.py — provide MSG_NOSIGNAL for an older SDK
+(e.g. the 10.15 fallback) in JSC's remote-inspector socket transport.
 
 RemoteInspectorSocketPOSIX.cpp calls ::recv/::send with MSG_NOSIGNAL. Darwin
 only gained the flag in an SDK newer than 10.15 (sys/socket.h in the host SDK:
-`#define MSG_NOSIGNAL 0x80000`), so against the 10.15 SDK the TU fails with
-"use of undeclared identifier 'MSG_NOSIGNAL'". WebKit already models the
+`#define MSG_NOSIGNAL 0x80000`), so against a 10.15 fallback SDK the TU fails
+with "use of undeclared identifier 'MSG_NOSIGNAL'". WebKit already models the
 fallback this way for other platforms — ConnectionUnix.cpp defines
-`#define MSG_NOSIGNAL 0` — and 0 is the safe value here: the 10.14 kernel does
+`#define MSG_NOSIGNAL 0` — and 0 is the safe value here: the 10.9 kernel does
 not recognize the 0x80000 bit, and passing an unrecognized flag risks EINVAL.
 
 Fix: guarded fallback matching WebKit's own precedent. A no-op on platforms
@@ -25,9 +25,9 @@ GUARD = [
     '#include <wtf/UniStdExtras.h>',
     '',
     '#ifndef MSG_NOSIGNAL',
-    "/* Mojave port (10.15 SDK): sys/socket.h predates MSG_NOSIGNAL (added in a",
+    "/* Mavericks port (older SDK, e.g. 10.15 fallback): sys/socket.h predates MSG_NOSIGNAL (added in a",
     " * newer SDK). Match WebKit's own fallback (ConnectionUnix.cpp): 0, since",
-    ' * the 10.14 kernel rejects the modern 0x80000 bit as an unknown flag. */',
+    ' * the 10.9 kernel rejects the modern 0x80000 bit as an unknown flag. */',
     '#define MSG_NOSIGNAL 0',
     '#endif',
 ]

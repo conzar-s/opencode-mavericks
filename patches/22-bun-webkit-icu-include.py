@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """
-22-bun-webkit-icu-include.py — let bun's own C++ find ICU headers with the
-Mojave SDK.
+22-bun-webkit-icu-include.py — let bun's own C++ find ICU headers with an
+older SDK (e.g. the 10.15 fallback).
 
 bun's cxxflags pull in the WebKit *public* headers (deps/WebKit/<X>/Headers via
 deps/webkit.ts `provides.includes`), and those WTF/JSC headers do
 `#include <unicode/utypes.h>` (ICU). On a new host SDK, the header resolves
-through the SDK's implicit `/usr/include` (macOS SDKs ship an ICU there). The
-10.15 SDK has NO `/usr/include/unicode` at all, so bun's PCH and TUs fail with
+through the SDK's implicit `/usr/include` (macOS SDKs ship an ICU there). An
+older SDK (e.g. 10.15 fallback) has NO `/usr/include/unicode` at all, so bun's
+PCH and TUs fail with
 `'unicode/utypes.h' file not found`.
 
 WebKit's own configure (FindICU.cmake, APPLE branch) forces
@@ -40,7 +41,7 @@ if src.count(ANCHOR) != 1:
 
 REPLACEMENT = """      // ABSOLUTE — resolved here because they're in the build dir, not src.
       buildDir,
-      // Mojave port: the 10.15 SDK ships no /usr/include/unicode, so the
+      // Mavericks port: an older SDK (e.g. 10.15 fallback) ships no /usr/include/unicode, so the
       // WTF/JSC headers bun includes would miss <unicode/utypes.h>. WebKit's
       // configure generates the ICU headers it compiles against into
       // <buildDir>/ICU/Headers (FindICU.cmake, APPLE branch) — mirror that.

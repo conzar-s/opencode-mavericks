@@ -1,0 +1,211 @@
+name: Build Mavericks binary
+
+on:
+  workflow_dispatch:
+    inputs:
+      sdk_version:
+        description: "SDK used for deployment checks (10.15 is a debugging fallback)"
+        type: choice
+        options:
+          - "10.9"
+          - "10.15"
+        default: "10.9"
+      publish_release:
+        description: "Publish the successful build as a GitHub release"
+        type: boolean
+        default: false
+      release_tag:
+        description: "Tag to use when publishing (defaults to run id)"
+        type: string
+        default: ""
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: mavericks-build-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build on macos-latest (x86_64 output for OS X 10.9)
+    runs-on: macos-latest
+    timeout-minutes: 360
+    env:
+      TARGET_OS_VERSION: "10.9"
+      MACOSX_DEPLOYMENT_TARGET: "10.9"
+      MOJAVE_TARGET: "10.9"
+      MOJAVE_SDK_VERSION: ${{ inputs.sdk_version || '10.9' }}
+      SDK_VERSION: ${{ inputs.sdk_version || '10.9' }}
+      SDK_URL: https://github.com/phracker/MacOSX-SDKs/releases/download/11.3/MacOSX${{ inputs.sdk_version || '10.9' }}.sdk.tar.xz
+      TARGET_ARCH: "x86_64"
+      ZIG_VERSION: "0.15.2"
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install host build tools
+        run: |
+          set -euo pipefail
+          brew install cmake ninja xz curl wget zip llvm@22 lld@22
+          echo "$(brew --prefix llvm@22)/bin" >> "$GITHUB_PATH"
+
+      - name: Install Rust nightly with the x86_64 target
+        run: |
+          set -euo pipefail
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
+            | sh -s -- -y --profile minimal --default-toolchain nightly-2026-09-15
+          . "$HOME/.cargo/env"
+          rustup target add x86_64-apple-darwin --toolchain nightly-2026-09-15
+          SYSROOT="$(rustc --print sysroot)"
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          echo "BUN_TOOLCHAIN_RUST=$SYSROOT" >> "$GITHUB_ENV"
+          echo "BUN_TOOLCHAIN_CARGO=$SYSROOT/bin/cargo" >> "$GITHUB_ENV"
+
+      - name: Install Bun build driver
+        run: |
+          set -euo pipefail
+          curl -fsSL https://bun.sh/install | bash
+          echo "$HOME/.bun/bin" >> "$GITHUB_PATH"
+
+      - name: Install Rosetta 2 (needed to execute the x86_64 test binaries)
+        run: |
+          set -euo pipefail
+          softwareupdate --install-rosetta --agree-to-license || true
+          arch -x86_64 /usr/bin/true
+
+      - name: Fetch OS X deployment SDK
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/sdks"
+          curl -fL --retry 3 "$SDK_URL" -o "$RUNNER_TEMP/MacOSX${SDK_VERSION}.sdk.tar.xz"
+          tar -xJf "$RUNNER_TEMP/MacOSX${SDK_VERSION}.sdk.tar.xz" -C "$RUNNER_TEMP/sdks"
+          test -f "$RUNNER_TEMP/sdks/MacOSX${SDK_VERSION}.sdk/usr/include/stdlib.h"
+          echo "SDKROOT=$RUNNER_TEMP/sdks/MacOSX${SDK_VERSION}.sdk" >> "$GITHUB_ENV"
+          echo "MOJAVE_SDK=$RUNNER_TEMP/sdks/MacOSX${SDK_VERSION}.sdk" >> "$GITHUB_ENV"
+
+      - name: Install Zig (host arch; x86_64 is selected by -Dtarget)
+        run: |
+          set -euo pipefail
+          case "$(uname -m)" in
+            arm64|aarch64) ZIG_ARCH=aarch64 ;;
+            *)             ZIG_ARCH=x86_64 ;;
+          esac
+          curl -fL --retry 3 -o "$RUNNER_TEMP/zig.tar.xz" \
+            "https://ziglang.org/download/${ZIG_VERSION}/zig-${ZIG_ARCH}-macos-${ZIG_VERSION}.tar.xz"
+          tar -xJf "$RUNNER_TEMP/zig.tar.xz" -C "$RUNNER_TEMP"
+          echo "ZIG=$RUNNER_TEMP/zig-${ZIG_ARCH}-macos-${ZIG_VERSION}/zig" >> "$GITHUB_ENV"
+
+      - name: Create x86_64-targeted clang wrappers
+        run: |
+          set -euo pipefail
+          REAL="$(brew --prefix llvm@22)/bin"
+          WRAP_ROOT="$RUNNER_TEMP/x86-toolchain"
+          WRAP="$WRAP_ROOT/bin"
+          mkdir -p "$WRAP"
+          for tool in "$REAL"/*; do
+            [ -f "$tool" ] || continue
+            name="$(basename "$tool")"
+            [ "$name" = clang ] && continue
+            [ "$name" = clang++ ] && continue
+            ln -sf "$tool" "$WRAP/$name"
+          done
+          for name in clang clang++; do
+            printf '%s\n' \
+              '#!/bin/sh' \
+              "exec \"$REAL/$name\" --target=x86_64-apple-macosx10.9 -isysroot \"$SDKROOT\" -mmacosx-version-min=10.9 \"\$@\"" \
+              > "$WRAP/$name"
+            chmod +x "$WRAP/$name"
+          done
+          echo "BUN_TOOLCHAIN_LLVM=$WRAP_ROOT" >> "$GITHUB_ENV"
+          echo "CC=$WRAP/clang" >> "$GITHUB_ENV"
+          echo "CXX=$WRAP/clang++" >> "$GITHUB_ENV"
+          echo "AR=$WRAP/llvm-ar" >> "$GITHUB_ENV"
+          echo "RANLIB=$WRAP/llvm-ranlib" >> "$GITHUB_ENV"
+          echo "NM=$WRAP/llvm-nm" >> "$GITHUB_ENV"
+          echo "OBJDUMP=$WRAP/llvm-objdump" >> "$GITHUB_ENV"
+          echo "CMAKE_OSX_ARCHITECTURES=x86_64" >> "$GITHUB_ENV"
+          echo "CMAKE_OSX_SYSROOT=$SDKROOT" >> "$GITHUB_ENV"
+          echo "CMAKE_OSX_DEPLOYMENT_TARGET=10.9" >> "$GITHUB_ENV"
+
+      - name: Clone OpenCode v2 source and install payloads
+        run: |
+          set -euo pipefail
+          git clone https://github.com/anomalyco/opencode.git opencode-v2
+          git -C opencode-v2 checkout --detach 7e42a897bc6dbbba580392d779e47137038bcafb
+          # --os=* --cpu=* is required so the x86_64 native payloads exist on
+          # an arm64 runner; rebuild-mojave-v2.sh cannot place missing files.
+          (cd opencode-v2 && bun install --os='*' --cpu='*') 2>&1 | tee "$RUNNER_TEMP/install-v2.log"
+
+      - name: Rebuild OpenTUI payload for 10.9
+        run: |
+          set -o pipefail
+          export OPENTUI_SDK="$(xcrun --sdk macosx --show-sdk-path)"
+          OPENCODE_REPO="$GITHUB_WORKSPACE/opencode-v2" \
+            ./rebuild-libopentui.sh 2>&1 | tee "$RUNNER_TEMP/build-opentui.log"
+
+      - name: Build patched Bun + ICU
+        run: |
+          set -o pipefail
+          ./rebuild-mojave.sh 2>&1 | tee "$RUNNER_TEMP/build-bun.log"
+
+      - name: Build OpenCode v2 payload
+        run: |
+          set -o pipefail
+          ./rebuild-mojave-v2.sh 2>&1 | tee "$RUNNER_TEMP/build-v2.log"
+
+      - name: Assemble test kit
+        run: |
+          set -o pipefail
+          ./build-bisect-kit.sh 2>&1 | tee "$RUNNER_TEMP/build-kit.log"
+
+      - name: Verify and package deliverable
+        run: |
+          set -euo pipefail
+          BIN="$(find opencode-v2/packages/cli/dist -type f -name opencode -path '*/bin/*' | head -n1)"
+          test -n "$BIN"
+          file "$BIN"
+          vtool -show-build "$BIN"
+
+          ZIP_OUT="$RUNNER_TEMP/opencode-mavericks-x86_64.zip"
+          DIST_ROOT="$(cd "$BIN/../.." && pwd)"
+          (cd "$(dirname "$DIST_ROOT")" && zip -q -r -X "$ZIP_OUT" "$(basename "$DIST_ROOT")")
+          shasum -a 256 "$BIN" "$ZIP_OUT" | tee "$RUNNER_TEMP/sha256.txt"
+          echo "ZIP_OUT=$ZIP_OUT" >> "$GITHUB_ENV"
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: opencode-mavericks-${{ github.run_id }}
+          path: |
+            ${{ env.ZIP_OUT }}
+            dist/**/*.zip
+            ${{ runner.temp }}/sha256.txt
+          retention-days: 14
+          if-no-files-found: warn
+
+      - name: Upload build logs (including failures)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: opencode-mavericks-logs-${{ github.run_id }}
+          path: ${{ runner.temp }}/*.log
+          retention-days: 14
+          if-no-files-found: ignore
+
+      - name: Publish release
+        if: success() && (startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_release))
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ github.event_name == 'push' && github.ref_name || (inputs.release_tag || github.run_id) }}
+        run: |
+          set -euo pipefail
+          gh release view "$RELEASE_TAG" >/dev/null 2>&1 || \
+            gh release create "$RELEASE_TAG" --title "Mavericks build $RELEASE_TAG" --generate-notes
+          gh release upload "$RELEASE_TAG" "$ZIP_OUT" "$RUNNER_TEMP/sha256.txt" --clobber

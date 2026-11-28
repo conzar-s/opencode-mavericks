@@ -18,7 +18,7 @@
 OC="${1:-./opencode}"
 LOG="post-cert-$$.txt"
 
-# `timeout` does not exist on 10.14, and the shipped binutils has no coreutils
+# `timeout` does not exist on 10.9, and the shipped binutils has no coreutils
 # either. A watchdog subshell is the portable way to bound a child: it kills the
 # whole process group and returns 124, so a hang is reported as a failure rather
 # than stalling the run. Same technique run-tests.sh uses.
@@ -107,7 +107,7 @@ echo "=== 3. sqlite (v2: no 'db' escape hatch; go through the API) ==="
 # v2 removed the v1 `opencode db <sql>` command. The session store is still
 # SQLite and the API reaches the very same handle the TUI uses: GET/POST
 # /api/session are credential-free. tui-test.sh Part A separately proves the
-# UPDATE ... RETURNING path that failed on Mojave's SQLite 3.24.
+# UPDATE ... RETURNING path that failed on the old system SQLite on 10.9.
 run "opens the session database" "$OC" session list
 sqlite_read() {
     "$OC" api --standalone GET /api/session > "$WORK/sessions.json" 2>"$WORK/sessions.err" &&
@@ -160,13 +160,13 @@ fi
 echo ""
 echo "=== 5b. TUI native payloads (libopentui.dylib, watcher.node) ==="
 # The TUI is the one surface no script here can drive, because it only draws on
-# a tty. But it is also the surface that could not start AT ALL on 10.14: the
+# a tty. But it is also the surface that could not start AT ALL on 10.9: the
 # two native payloads it needs are embedded in this binary as bunfs assets
-# straight from npm, and both carried a load-command floor above 10.14 --
+# straight from npm, and both carried a load-command floor above 10.9 --
 # libopentui.dylib minos 13.0 (an unpinned Zig target upstream) and
 # watcher.node minos 10.15. dyld refuses to load either, and the TUI aborts.
 # Patches 34/35/36 rebuild or retag them. The audit of every embedded payload
-# is the build host's gate in build-bisect-kit.sh, not something a stock Mojave
+# is the build host's gate in build-bisect-kit.sh, not something a stock Mavericks
 # box can run.
 #
 # v2 removed `debug file read`. `debug config` is the cheapest credential-free

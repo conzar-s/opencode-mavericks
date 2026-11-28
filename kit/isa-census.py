@@ -63,14 +63,30 @@ import re
 import subprocess
 import sys
 
-OBJDUMP_CANDIDATES = [
-    "/usr/local/opt/llvm@22/bin/llvm-objdump",
-    "llvm-objdump", "objdump",
-]
-NM_CANDIDATES = [
-    "/usr/local/opt/llvm@22/bin/llvm-nm",
-    "llvm-nm", "nm",
-]
+def llvm_candidates(tool):
+    """LLVM tool lookup: explicit env, Homebrew (Intel then ARM), then PATH.
+
+    BUN_TOOLCHAIN_LLVM and LLVM are toolchain PREFIXES when set; CI sets the
+    former explicitly. Both Homebrew prefixes are tried so the same gate works
+    on Intel and Apple Silicon hosts. A bare PATH name is the last resort.
+    """
+    roots = []
+    for var in ("BUN_TOOLCHAIN_LLVM", "LLVM"):
+        root = os.environ.get(var, "").strip()
+        if root:
+            roots.append(root.rstrip("/"))
+    roots += ["/usr/local/opt/llvm@22", "/opt/homebrew/opt/llvm@22"]
+    out = []
+    for root in roots:
+        cand = os.path.join(root, "bin", tool)
+        if cand not in out:
+            out.append(cand)
+    out.append(tool)
+    return out
+
+
+OBJDUMP_CANDIDATES = llvm_candidates("llvm-objdump") + ["objdump"]
+NM_CANDIDATES = llvm_candidates("llvm-nm") + ["nm"]
 
 # ── the classes a Penryn cannot execute ─────────────────────────────────────
 # pcmpestr/pcmpistr and movbe are SSE4.2. crc32 is SSE4.2. popcnt is its own
@@ -635,7 +651,7 @@ def census(binary, objdump, nm, pre_nm=None, allow_unguarded=None,
 # ── controls ────────────────────────────────────────────────────────────────
 def self_test():
     objdump = find_tool(OBJDUMP_CANDIDATES)
-    clang = find_tool(["/usr/local/opt/llvm@22/bin/clang", "clang", "cc"])
+    clang = find_tool(llvm_candidates("clang") + ["cc"])
     if not objdump or not clang:
         die("self-test needs clang and objdump")
 

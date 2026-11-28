@@ -19,10 +19,12 @@ prebuilt `libopentui.dylib` in @opentui/core-darwin-x64. That dylib carries
 
     LC_BUILD_VERSION  platform 1  minos 13.0  sdk 15.5
 
-dyld refuses to load a dylib whose minos exceeds the running OS, so on
-10.14 the Bun FFI dlopen in @opentui/core's platform/ffi.ts fails. That call
-sits behind a top-level `await import(..., { with: { type: "file" } })` in
-the package's index.bun.js with no try/catch, which is why the process
+dyld refuses to load a dylib whose minos exceeds the running OS: libopentui
+originally carried minos 13.0 and watcher.node originally had minos 10.15,
+and dyld refuses both of those floors on 10.9 Mavericks. The libopentui
+floor makes the Bun FFI dlopen in @opentui/core's platform/ffi.ts fail. That
+call sits behind a top-level `await import(..., { with: { type: "file" } })`
+in the package's index.bun.js with no try/catch, which is why the process
 aborts rather than degrading.
 
 Upstream cause, packages/core/src/zig/build.zig:
@@ -43,7 +45,7 @@ WHAT THIS IS NOT
 It is not an AVX problem, and the earlier diagnosis along those lines was
 wrong. Verified on the shipped @opentui/core-darwin-x64@0.4.5 payload:
 0 AVX, 0 AVX2, 0 FMA, 0 SSE4.2, 0 BMI2 instructions, and a full mnemonic
-histogram that is identical to a `-Dtarget=x86_64-macos.10.14` rebuild
+histogram that is identical to a `-Dtarget=x86_64-macos.10.9` rebuild
 (390 distinct mnemonics both sides, empty delta). The dylib is
 baseline/SSSE3-era code and is safe on a Penryn T9300.
 
@@ -64,7 +66,7 @@ import os
 import re
 import sys
 
-DEFAULT_FLOOR = os.environ.get("MOJAVE_TARGET", "10.14")
+DEFAULT_FLOOR = os.environ.get("MOJAVE_TARGET", "10.9")
 
 # Zig target string -> the literal that must appear in SUPPORTED_TARGETS.
 MACOS_TARGETS = ("x86_64-macos", "aarch64-macos")
@@ -104,11 +106,11 @@ def main():
     # NOTE ON THE ALREADY-APPLIED CHECK (bug fixed here)
     # ------------------------------------------------------
     # The previous version treated "macOS targets carry an explicit version" as
-    # success, i.e. `x86_64-macos.13.0` counted as "already applied to 10.14".
+    # success, i.e. `x86_64-macos.13.0` counted as "already applied to 10.9".
     # opentui 0.5.14 pins 13.0 UPSTREAM, so on v2 this patch would have printed
-    # "already applied (macOS targets pinned to 10.14)" while leaving 13.0 in
+    # "already applied (macOS targets pinned to 10.9)" while leaving 13.0 in
     # place -- a green light on a gate that had not actually been satisfied, and
-    # the dylib would still carry minos 13.0 and still abort the TUI on 10.14.
+    # the dylib would still carry minos 13.0 and still abort the TUI on 10.9.
     #
     # Correct rule: only an EXPLICIT pin equal to the requested floor counts as
     # already-applied. A pin ABOVE the floor is precisely the bug, so it is

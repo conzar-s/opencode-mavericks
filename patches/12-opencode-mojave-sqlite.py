@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-12-opencode-mojave-sqlite.py — select a modern SQLite on macOS 10.14.
+12-opencode-mojave-sqlite.py — select a modern SQLite on macOS 10.9.
 
 WHY THIS EXISTS
 ===============
@@ -10,7 +10,8 @@ amalgamation, it dlopen()s the system /usr/lib/libsqlite3.dylib at runtime.
 Proved on the build host: `bun:sqlite` reports 3.43.2, exactly /usr/bin/sqlite3,
 not the 3.53.4 embedded in the bun source tree.
 
-Mojave 10.14 ships SQLite 3.24. SQLite gained the RETURNING clause in 3.35,
+Mavericks 10.9 ships an older system SQLite (3.24 on Mojave). SQLite gained
+the RETURNING clause in 3.35,
 so every drizzle `.returning()` query fails there with
   SQLiteError: near "returning": syntax error
 which surfaces as `Project.activate` dying -> Effect.orDie -> a 500 on the very
@@ -20,7 +21,7 @@ database, not PATH shadowing, and not a native-symbol problem.
 THE FIX
 =======
 Bun exposes `Database.setCustomSQLite(path)` for exactly this case. Pass a
-real filesystem path to a Mojave-built SQLite 3.53.4 dylib before the first
+real filesystem path to a Mavericks-targeted SQLite 3.53.4 dylib before the first
 connection opens. The dylib is staged as a fifth payload and embedded with
 Bun's `with { type: "file" }`; at startup it is copied out of $bunfs to a
 process-local temp dir (native dlopen cannot open a $bunfs path), then selected.

@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """
-sqlite-selection-gate.py — prove the Mojave SQLite fix reaches the runtime.
+sqlite-selection-gate.py — prove the Mavericks SQLite fix reaches the runtime.
 
-The bug this guards: macOS bun dlopen()s the SYSTEM libsqlite3 (3.24 on
-Mojave, no RETURNING) instead of bundling its own 3.53.4. The fix embeds a
-Mojave-built 3.53.4 dylib, extracts it at startup and calls
+The bug this guards: macOS bun dlopen()s the SYSTEM libsqlite3 (far older than
+3.35 on 10.9, with no RETURNING) instead of bundling its own 3.53.4. The fix
+embeds a rebuilt 3.53.4 dylib, extracts it at startup and calls
 Database.setCustomSQLite() before any connection opens.
 
 A gate that only ever prints PASS proves nothing. This one runs BOTH controls:

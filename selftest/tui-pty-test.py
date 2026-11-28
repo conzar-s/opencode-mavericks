@@ -83,7 +83,7 @@ class Screen:
     what comes out is the screen a user would actually see.
 
     Deliberately self-contained rather than pulling in a terminal-emulation
-    package: the deliverable has to run on the Mojave machine, where installing
+    package: the deliverable has to run on the Mavericks machine, where installing
     Python packages is not something to assume.
     """
 

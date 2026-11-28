@@ -5,7 +5,7 @@ build.ts self-embed the source-built bun.
 
 Without this, `target: name.replace(pkg.name, "bun")` resolves to the prebuilt
 "bun-darwin-x64" package from the registry and the build downloads it, ignoring
-our locally-built (no-AVX / Mojave) bun. With OPENCODE_BUN_TARGET=bun-darwin-x64
+our locally-built (no-AVX / Mavericks) bun. With OPENCODE_BUN_TARGET=bun-darwin-x64
 the compile target matches the host default, so the standalone executable
 self-embeds the bun we just built.
 
