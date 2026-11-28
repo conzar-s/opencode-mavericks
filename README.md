@@ -171,7 +171,7 @@ The embedded Bun is a source-built `1.4.3-canary.1+26e7a4b36` with SHA-256
 ## Credits
 
 OpenCode originally by [Anomaly](https://github.com/anomalyco).
-Compatability rewrite by [SaraPPC](sarascafe.lenowo.org).
+Compatibility rewrite by [SaraPPC](https://sarascafe.lenowo.org).
 
 ## Upstream
 
