@@ -1,13 +1,13 @@
-# opencode-legacy - a self-contained compatibility rewrite of OpenCode TUI for older Macs
+# opencode-mavericks - a self-contained compatibility rewrite of OpenCode TUI for even older OS X
 
-The goal of this project is to bring opencode to older machines. It lowers the floor for minimum OS from macOS Ventura (13.0) to Mojave (10.14). 
+The goal of this project is to bring opencode to older machines. It lowers the floor for minimum OS from macOS Ventura (13.0) to OS X Mavericks (10.9). 
 It also removes the requirement for the host CPU to have AVX and SSE4.1+. 
 
-It has been tested on a 2008 17" MacBook Pro running the latest version of Mojave with dosdude1's patcher. 
+It has been tested on [insert when i complete this]
 
 The deliverable is one file: `dist/opencode-darwin-x64-baseline/bin/opencode`.
 It embeds a patched, source-built Bun runtime, all native payloads, and a
-Mojave-compatible SQLite. No Homebrew, npm install, separate dylibs or SDK is
+Mavericks-compatible SQLite. No Homebrew, npm install, separate dylibs or SDK is
 needed on the target.
 
 ## Installing the binary
@@ -15,7 +15,7 @@ needed on the target.
 Copy the single binary to `/usr/local/bin/opencode` and make sure its in your PATH. 
 
 Disable auto-update so a future upstream release cannot replace the port with
-a binary that will not run on 10.14. Add `"update": "disable"` to
+a binary that will not run on 10.9. Add `"update": "disable"` to
 `~/.config/opencode/opencode.json` (merge it into an existing config; do not
 overwrite your model/provider settings), or export
 `OPENCODE_DISABLE_AUTOUPDATE=1`.
@@ -25,7 +25,7 @@ overwrite your model/provider settings), or export
 ### Host requirements
 
 The build runs on an Intel Mac with a **modern** macOS; the *output* runs on
-10.14. Building on Mojave itself is not practical with these pinned toolchains.
+10.9. Building on Mojave itself is not practical with these pinned toolchains.
 You need:
 
 - `git`, `cmake`, `ninja`, `xz`, `python3`, `zip`, `curl`, and a recent `bun`
@@ -38,16 +38,14 @@ You need:
 - Network access: GitHub, npm, and Apple's software-update CDN
 
 `rebuild-mojave.sh` downloads `MacOSX10.15.sdk` automatically. Apple no longer
-serves the 10.14 SDK; 10.15 is the oldest available one, and linking against it
-with `-mmacosx-version-min=10.14` produces binaries 10.14 can load. If you have
-a retired Xcode 10.1 SDK, set `MOJAVE_SDK` and `MOJAVE_SDK_VERSION=10.14`.
+serves the 10.9 SDK officially; 10.15 is the oldest available one, but we can use https://github.com/phracker/MacOSX-SDKs to get the 10.9 SDK!
 
 All scripts are idempotent and accept environment overrides; paths default to
 directories inside this checkout (`./bun`, `./opencode`, `./opencode-v2`,
 `./vendor/WebKit`).
 
 ### Steps
-
+note these are outdated and dont work yet and will need to be updated
 ```sh
 # 1. Build the patched Bun runtime and the static ICU 74.2 (this takes hours).
 #    The output is ./bun/build/release/bun-profile and ./.sdks/MacOSX10.15.sdk.
@@ -78,10 +76,10 @@ The other native payloads are checked in under `.staged/`:
 
 | File | What it is | Relevant patches |
 |---|---|---|
-| `libopentui-0.5.14.dylib` | TUI renderer, floored to 10.14 | 34, 35 |
+| `libopentui-0.5.14.dylib` | TUI renderer, floored to 10.9 | 34, 35 |
 | `libfff_c-0.10.5.dylib` | fuzzy file search, Penryn-only codegen | 37, 41, 42, 43, 44 |
 | `watcher-2.5.1.node` | parcel watcher, deployment tag lowered | 36 |
-| `opencode-pty-0.1.13` | pty helper, 10.14 floor and no SHA-NI | 39, 40 |
+| `opencode-pty-0.1.13` | pty helper, 10.9 floor and no SHA-NI | 39, 40 |
 | `libsqlite3-3.53.4.dylib` | SQLite with `RETURNING`, built for 10.14 | 12 |
 
 To rebuild the SQLite payload from Bun's in-tree amalgamation:
@@ -102,7 +100,7 @@ is trusted. A gate never prints success for an input it did not actually check.
 | Gate | What it proves |
 |---|---|
 | G1 | `kit/isa-census.py` passes its own positive/negative and mutation controls |
-| G2 | the embedded Bun runtime has `minos` 10.14 and no instructions above the Penryn floor outside runtime-dispatched code |
+| G2 | the embedded Bun runtime has `minos` 10.9 and no instructions above the Penryn floor outside runtime-dispatched code |
 | G3 | all five staged payloads satisfy the same ceiling and a stricter "no island-shadowed remainder" rule |
 | G4 | the finished binary contains the gated Bun revision and passes the ISA census |
 | G5 | the SQLite selector uses 3.53.4 in a positive control and is rejected in a negative control |
@@ -171,7 +169,8 @@ The embedded Bun is a source-built `1.4.3-canary.1+26e7a4b36` with SHA-256
 ## Credits
 
 OpenCode originally by [Anomaly](https://github.com/anomalyco).
-Compatibility rewrite by [SaraPPC](https://sarascafe.lenowo.org).
+Compatibility rewrite to Mojave by [SaraPPC](https://sarascafe.lenowo.org).
+Compatibility rewrite to Mavericks by [Conzer](https://github.com/conzar-s).
 
 ## Upstream
 
