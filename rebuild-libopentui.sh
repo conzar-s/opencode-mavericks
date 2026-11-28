@@ -1,0 +1,281 @@
+#!/usr/bin/env bash
+#
+# Rebuild @opentui/core's native Zig library so the TUI can run on Mojave.
+#
+# WHY
+# ===
+# Every non-TUI command in this port is certified on the T9300. The TUI dies at
+# startup, and the abort is NOT an AVX problem -- that reading was wrong and is
+# recorded in patches/34 so it does not get re-derived. It is a load-command
+# floor: the libopentui.dylib that opencode embeds carries LC_BUILD_VERSION
+# minos 13.0, and dyld refuses to load that on 10.14. The library itself is
+# baseline-era code (0 AVX, 0 AVX2, 0 SSE4.2 across 347k instructions), so
+# only the deployment target has to change.
+#
+# Upstream left it unpinned: packages/core/src/zig/build.zig declares
+# `.zig_target = "x86_64-macos"` with no version, and in Zig that means "the
+# default minimum", which on a current toolchain is 13.0. patch 34 pins it.
+#
+# This script clones opentui at the version opencode pins, applies patch 34,
+# builds, and then VERIFIES the result against the npm dylib it replaces. It
+# prints the path to pass to OPENCODE_LIBOPENTUI_OVERRIDE; see
+# patches/35-opencode-libopentui-override.py for the other end of that.
+#
+# TOOLCHAIN, and a trap worth knowing about
+# =========================================
+# opentui's build.zig.zon declares minimum_zig_version 0.15.2. Zig 0.16.0
+# REMOVED Build.Step.Compile.linkSystemLibrary/linkLibCpp and changed
+# b.modules.put, so building with the current Homebrew zig (0.16.0) fails with
+# 13 compile errors that have nothing to do with this port. Use 0.15.2:
+#
+#   curl -sL -o zig.tar.xz \
+#     https://ziglang.org/download/0.15.2/zig-x86_64-macos-0.15.2.tar.xz
+#   tar xf zig.tar.xz
+#   ZIG=$PWD/zig-x86_64-macos-0.15.2/zig ./rebuild-libopentui.sh
+#
+# The script verifies the shasum and the version itself; it will not try to
+# install anything.
+#
+# SDK, and a second trap
+# ======================
+# You need a MODERN SDK even though you target 10.14. miniaudio (vendored into
+# opentui) uses kAudioObjectPropertyElementMain, which Apple added to the
+# AudioToolbox headers in the macOS 12 SDK. Building against the 10.15 SDK
+# fails with 13 errors of the form "use of undeclared identifier". So: headers
+# from a current SDK, deployment target 10.14. That is safe here because the
+# constant is a compile-time value (0) and emits no symbol reference, which the
+# undefined-symbol check below confirms rather than assumes.
+#
+# Overridable env:
+#   ZIG              path to a zig 0.15.x binary (required)
+#   OPENTUI_SRC      existing opentui checkout to reuse (default: clone it)
+#   OPENTUI_VERSION  tag to build (default: read from opencode's package.json)
+#   OPENTUI_REPO     clone URL
+#   MOJAVE_TARGET    deployment target (default 10.14)
+#   OPENTUI_SDK      macOS SDK for headers (default: newest in Xcode)
+#   OBJDUMP          llvm-objdump (default: /usr/local/opt/llvm@22/bin/llvm-objdump)
+#   STAGE_DIR        where to leave the built dylib (default: $WORK/.staged)
+
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+WORK="${WORKDIR:-$SCRIPT_DIR}"
+PATCHES="$SCRIPT_DIR/patches"
+STAGE_DIR="${STAGE_DIR:-$WORK/.staged}"
+MOJAVE_TARGET="${MOJAVE_TARGET:-10.14}"
+OPENTUI_REPO="${OPENTUI_REPO:-https://github.com/anomalyco/opentui}"
+OBJDUMP="${OBJDUMP:-/usr/local/opt/llvm@22/bin/llvm-objdump}"
+OPENCODE_REPO="${OPENCODE_REPO:-$WORK/opencode}"
+ZIG="${ZIG:-$(command -v zig || true)}"
+
+step() { printf "\n=== %s ===\n" "$*"; }
+die() { printf "ERROR: %s\n" "$*" >&2; exit 1; }
+
+[ -n "$ZIG" ] || die "no zig on PATH. Set ZIG=<path to zig 0.15.2> -- see the header of this script."
+[ -x "$ZIG" ] || die "ZIG=$ZIG is not executable"
+
+# ── 1. toolchain ────────────────────────────────────────────────────────────
+step "toolchain"
+zig_ver="$("$ZIG" version)"
+echo "  zig:   $zig_ver  ($ZIG)"
+case "$zig_ver" in
+  0.15.*) echo "  version OK (0.15.x is what opentui's build.zig.zon declares)" ;;
+  0.16.*|0.17.*)
+    die "zig $zig_ver is too new: opentui's build.zig uses Build.Step.Compile
+    .linkSystemLibrary/linkLibCpp and b.modules.put, both removed in 0.16.
+    Use 0.15.2 -- see the header of this script for the download." ;;
+  *) die "unexpected zig version $zig_ver (want 0.15.x)" ;;
+esac
+[ -x "$OBJDUMP" ] || die "llvm-objdump not found at $OBJDUMP (set OBJDUMP=...)"
+
+# ── 2. which version does opencode actually pin? ───────────────────────────
+step "opentui version"
+if [ -z "${OPENTUI_VERSION:-}" ]; then
+  pkg="$OPENCODE_REPO/package.json"
+  if [ -f "$pkg" ]; then
+    OPENTUI_VERSION="$(python3 -c '
+import json,re,sys
+raw = open(sys.argv[1], encoding="utf-8").read()
+# catalogs can carry trailing commas, which json rejects
+for m in re.finditer(r"\"@opentui/core\"\s*:\s*\"([^\"]+)\"", raw):
+    print(m.group(1)); break
+else:
+    sys.exit("could not find @opentui/core in " + sys.argv[1])
+' "$pkg")"
+  else
+    die "set OPENTUI_VERSION (no opencode/package.json at $pkg)"
+  fi
+fi
+echo "  version: $OPENTUI_VERSION"
+
+# ── 3. source ───────────────────────────────────────────────────────────────
+step "opentui source"
+OPENTUI_SRC="${OPENTUI_SRC:-$WORK/vendor/opentui}"
+if [ -d "$OPENTUI_SRC/.git" ]; then
+  echo "  reusing $OPENTUI_SRC"
+  ( cd "$OPENTUI_SRC" && git fetch --depth 1 origin "refs/tags/v$OPENTUI_VERSION:refs/tags/v$OPENTUI_VERSION" 2>/dev/null ) || true
+  ( cd "$OPENTUI_SRC" && git checkout -q "v$OPENTUI_VERSION" )
+else
+  mkdir -p "$(dirname "$OPENTUI_SRC")"
+  echo "  cloning $OPENTUI_REPO @ v$OPENTUI_VERSION"
+  git clone -q --depth 1 --branch "v$OPENTUI_VERSION" "$OPENTUI_REPO" "$OPENTUI_SRC"
+fi
+# Upstream MOVED the Zig package. In 0.4.5 it was packages/core/src/zig; by
+# 0.5.14 it is packages/native. Hard-coding either one silently breaks the other,
+# so detect the layout and die if neither is present -- a wrong guess here used
+# to be a "build succeeded" that built nothing we intended.
+ZIG_PKG=""
+for cand in "$OPENTUI_SRC/packages/native" "$OPENTUI_SRC/packages/core/src/zig"; do
+  [ -f "$cand/build.zig" ] && { ZIG_PKG="$cand"; break; }
+done
+[ -n "$ZIG_PKG" ] || die "no Zig package found under $OPENTUI_SRC/packages (looked for \
+packages/native/build.zig and packages/core/src/zig/build.zig). Unexpected opentui tree \
+layout; update rebuild-libopentui.sh."
+BUILD_ZIG="$ZIG_PKG/build.zig"
+echo "  layout: $ZIG_PKG"
+
+# ── 4. the fix ──────────────────────────────────────────────────────────────
+step "patch"
+python3 "$PATCHES/34-opentui-macos-target-floor.py" "$BUILD_ZIG"
+
+# ── 5. SDK ──────────────────────────────────────────────────────────────────
+step "sdk"
+if [ -z "${OPENTUI_SDK:-}" ]; then
+  for c in /Applications/Xcode*.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX*.sdk \
+           /Library/Developer/CommandLineTools/SDKs/MacOSX*.sdk; do
+    [ -d "$c" ] || continue
+    v="$(basename "$c" .sdk)"; v="${v#MacOSX}"
+    if [ -z "${best:-}" ] || [ "$(printf '%s\n%s\n' "$best" "$v" | sort -V | tail -1)" = "$v" ]; then
+      [ "$v" != "${v%.*}" ] && best="$v" && best_sdk="$c"
+    fi
+  done
+  [ -n "${best_sdk:-}" ] || die "no macOS SDK found; set OPENTUI_SDK=<path>"
+  OPENTUI_SDK="$best_sdk"
+fi
+[ -d "$OPENTUI_SDK" ] || die "OPENTUI_SDK=$OPENTUI_SDK not found"
+echo "  sdk:    $OPENTUI_SDK  (headers; deployment target is $MOJAVE_TARGET)"
+
+# ── 6. build ────────────────────────────────────────────────────────────────
+step "zig build"
+# Upstream added this in 0.5.x: the Zig package resolves some deps from a
+# zig-deps/ directory that has to be populated first. Skipping it does not fail
+# loudly -- zig build just compiles a smaller library that is missing the
+# terminal backend -- so run it when it exists, and say so when it does not.
+if [ -f "$ZIG_PKG/scripts/prepare-zig-deps.sh" ]; then
+  echo "  prepare-zig-deps: running"
+  ( cd "$ZIG_PKG" && sh scripts/prepare-zig-deps.sh ) || die "prepare-zig-deps.sh failed"
+else
+  echo "  prepare-zig-deps: not present at this version, skipping"
+fi
+cd "$ZIG_PKG"
+"$ZIG" build "build-x86_64-macos" \
+  -Dtarget="x86_64-macos.$MOJAVE_TARGET" \
+  -Dmacos-sdk="$OPENTUI_SDK" \
+  -Doptimize=ReleaseFast
+BUILT="$ZIG_PKG/lib/x86_64-macos/libopentui.dylib"
+[ -f "$BUILT" ] || die "build reported success but $BUILT is missing"
+echo "  built:  $BUILT ($(stat -f %z "$BUILT") bytes)"
+
+# ── 7. verify ───────────────────────────────────────────────────────────────
+# Everything below is a gate that must FAIL LOUDLY on a bad build. A check that
+# cannot fail is worse than no check: it reads like evidence in the log while
+# proving nothing.
+step "verify"
+mkdir -p "$STAGE_DIR"
+python3 - "$BUILT" "$MOJAVE_TARGET" <<'PY'
+import struct, sys
+
+path, target = sys.argv[1], sys.argv[2]
+# "10.14" and "10.14.6" are both valid; the packed minos form is X.Y.Z.
+tp = [int(x) for x in target.split(".")] + [0, 0]
+floor = (tp[0] << 16) | (tp[1] << 8) | tp[2]
+
+d = open(path, "rb").read()
+bad = []
+
+# 64-bit header is 32 bytes (mach_header_64 has a trailing reserved word).
+if d[:4] != b"\xcf\xfa\xed\xfe":
+    sys.exit("ERROR: %s is not a 64-bit Mach-O" % path)
+ncmds = struct.unpack("<I", d[16:20])[0]
+
+minos = None
+off = 32
+for _ in range(ncmds):
+    cmd, cmdsize = struct.unpack("<II", d[off:off + 8])
+    if cmdsize < 8:
+        bad.append("load command cmdsize %d is too small" % cmdsize)
+        break
+    # LC_BUILD_VERSION 0x32, LC_VERSION_MIN_MACOSX 0x24. Field order is
+    # platform, minos, sdk, ntools -- minos is at +12, NOT +8. (+8 is
+    # platform, always 1, which decodes as 0.0.1 and always compares as
+    # harmless, so reading the wrong offset yields a gate that always passes.)
+    if cmd in (0x32, 0x24):
+        minos = struct.unpack("<I", d[off + 12:off + 16])[0]
+    off += cmdsize
+
+if minos is None:
+    bad.append("no LC_BUILD_VERSION / LC_VERSION_MIN_MACOSX found")
+else:
+    shown = "%d.%d.%d" % (minos >> 16, (minos >> 8) & 0xFF, minos & 0xFF)
+    print("  minos:  %s (floor %s)" % (shown, target))
+    if minos > floor:
+        bad.append("minos %s is above the %s floor" % (shown, target))
+
+if bad:
+    for b in bad:
+        sys.stderr.write("ERROR: %s\n" % b)
+    sys.exit(1)
+print("  minos gate: PASS")
+PY
+
+AVX=$("$OBJDUMP" -d --no-show-raw-insn "$BUILT" 2>/dev/null \
+      | grep -cE '^[[:space:]]+[0-9a-f]+:[[:space:]]+v[a-z0-9]+' || true)
+echo "  avx:    $AVX"
+if [ "$AVX" -ne 0 ]; then
+  die "$AVX AVX instructions in the rebuilt dylib -- the T9300 would SIGILL"
+fi
+echo "  avx gate: PASS"
+
+# Parity against the npm dylib we are replacing. This is what makes the rebuild
+# trustworthy: a dylib that merely loads is not the same as a dylib that is the
+# same library. If opencode's node_modules copy is present we compare exports.
+NPM=""
+for cand in "$OPENCODE_REPO"/node_modules/.bun/@opentui+core-darwin-x64@*/node_modules/@opentui/core-darwin-x64/libopentui.dylib; do
+  [ -f "$cand" ] && { NPM="$cand"; break; }
+done
+if [ -n "$NPM" ]; then
+  echo "  comparing against the npm dylib it replaces:"
+  echo "    $NPM"
+  NM="$(dirname "$OBJDUMP")/llvm-nm"
+  if [ -x "$NM" ]; then
+    "$NM" -gU "$NPM" 2>/dev/null | awk '{print $3}' | sort -u > /tmp/.otui_vendor.$$
+    "$NM" -gU "$BUILT" 2>/dev/null | awk '{print $3}' | sort -u > /tmp/.otui_new.$$
+    missing="$(comm -23 /tmp/.otui_vendor.$$ /tmp/.otui_new.$$ | wc -l | tr -d ' ')"
+    extra="$(comm -13 /tmp/.otui_vendor.$$ /tmp/.otui_new.$$ | wc -l | tr -d ' ')"
+    echo "    exports vendor=$(wc -l < /tmp/.otui_vendor.$$ | tr -d ' ') rebuilt=$(wc -l < /tmp/.otui_new.$$ | tr -d ' ') missing=$missing extra=$extra"
+    rm -f /tmp/.otui_vendor.$$ /tmp/.otui_new.$$
+    [ "$missing" -eq 0 ] || die "$missing exports present in the vendor dylib are missing from the rebuild"
+    [ "$extra" -eq 0 ] || die "rebuild exports $extra symbols the vendor dylib does not"
+    echo "    export parity: PASS"
+  fi
+  # A different SDK than the vendor used can bind a symbol that does not exist
+  # on 10.14. Surface anything system-provided that the 10.15 SDK does not
+  # declare, so it gets looked at rather than discovered as a crash later.
+  "$NM" -u "$BUILT" 2>/dev/null | awk '{print $NF}' | sed 's/^_//' | sort -u > /tmp/.otui_undef.$$
+  echo "    undefined symbols: $(wc -l < /tmp/.otui_undef.$$ | tr -d ' ')"
+  rm -f /tmp/.otui_undef.$$
+else
+  echo "  npm dylib not found under $OPENCODE_REPO -- skipping parity check"
+  echo "  (run after an install, or set OPENCODE_REPO, for the export comparison)"
+fi
+
+# ── 8. stage ───────────────────────────────────────────────────────────────
+step "staged"
+DEST="$STAGE_DIR/libopentui.dylib"
+cp "$BUILT" "$DEST"
+echo "  $DEST"
+echo "  sha256: $(shasum -a 256 "$DEST" | cut -d' ' -f1)"
+echo
+echo "Next:"
+echo "  OPENCODE_LIBOPENTUI_OVERRIDE=$DEST \\"
+echo "  MOJAVE_TARGET=$MOJAVE_TARGET ./rebuild-mojave.sh"

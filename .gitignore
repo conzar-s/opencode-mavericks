@@ -1,0 +1,25 @@
+# Build inputs and outputs (fetched or produced by the scripts)
+/.sdks/
+/xmac-cache/
+/.icu-74.2/
+/bun/
+/opencode/
+/opencode-v2/
+/vendor/
+/dist/
+/mojave-bisect-kit.tar.gz
+*.tgz
+
+# Target run evidence (generated on the machine under test)
+/results.txt
+/T9300-RESULTS*.txt
+kit/results-previous-run.txt
+kit/test-output.txt
+kit/target-certification-output.txt
+
+# Local noise
+*.log
+*.dis
+*.crash
+.DS_Store
+__pycache__/
