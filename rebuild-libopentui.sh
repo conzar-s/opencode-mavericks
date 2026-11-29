@@ -12,9 +12,9 @@
 # baseline-era code (0 AVX, 0 AVX2, 0 SSE4.2 across 347k instructions), so
 # only the deployment target has to change.
 #
-# Upstream left it unpinned: packages/core/src/zig/build.zig declares
-# `.zig_target = "x86_64-macos"` with no version, and in Zig that means "the
-# default minimum", which on a current toolchain is 13.0. patch 34 pins it.
+# Upstream either leaves `x86_64-macos` unpinned (0.4.x, which means Zig's
+# default 13.0 floor) or pins it to 13.0 outright (0.5.14). patch 34 pins
+# both layouts to 10.9.
 #
 # This script clones opentui at the version opencode pins, applies patch 34,
 # builds, and then VERIFIES the result against the npm dylib it replaces. It
@@ -180,9 +180,18 @@ if [ -f "$ZIG_PKG/scripts/prepare-zig-deps.sh" ]; then
 else
   echo "  prepare-zig-deps: not present at this version, skipping"
 fi
+# 0.4.5 selected the library target with -Dtarget; 0.5.x renamed that option
+# to -Dlibrary-target and reserved -Dtarget for the native module. Detect it
+# from build.zig instead of guessing from the version string.
+if grep -q '"library-target"' "$BUILD_ZIG"; then
+  TARGET_OPT="-Dlibrary-target"
+else
+  TARGET_OPT="-Dtarget"
+fi
+echo "  target option: $TARGET_OPT=x86_64-macos.$MOJAVE_TARGET"
 cd "$ZIG_PKG"
 "$ZIG" build "build-x86_64-macos" \
-  -Dtarget="x86_64-macos.$MOJAVE_TARGET" \
+  "$TARGET_OPT=x86_64-macos.$MOJAVE_TARGET" \
   -Dmacos-sdk="$OPENTUI_SDK" \
   -Doptimize=ReleaseFast
 BUILT="$ZIG_PKG/lib/x86_64-macos/libopentui.dylib"
