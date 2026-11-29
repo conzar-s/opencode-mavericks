@@ -23,18 +23,18 @@
 #
 # TOOLCHAIN, and a trap worth knowing about
 # =========================================
-# opentui's build.zig.zon declares minimum_zig_version 0.15.2. Zig 0.16.0
-# REMOVED Build.Step.Compile.linkSystemLibrary/linkLibCpp and changed
-# b.modules.put, so building with the current Homebrew zig (0.16.0) fails with
-# 13 compile errors that have nothing to do with this port. Use 0.15.2:
+# opentui 0.5.14's packages/native/build.zig.zon declares
+# minimum_zig_version 0.16.0, and build.zig accepts exactly 0.16.0. Older
+# 0.15.x toolchains lack the std.Io/Build.Graph APIs this source uses, so they
+# fail with compile errors that have nothing to do with this port. Use 0.16.0:
 #
 #   curl -sL -o zig.tar.xz \
-#     https://ziglang.org/download/0.15.2/zig-x86_64-macos-0.15.2.tar.xz
+#     https://ziglang.org/download/0.16.0/zig-x86_64-macos-0.16.0.tar.xz
 #   tar xf zig.tar.xz
-#   ZIG=$PWD/zig-x86_64-macos-0.15.2/zig ./rebuild-libopentui.sh
+#   ZIG=$PWD/zig-x86_64-macos-0.16.0/zig ./rebuild-libopentui.sh
 #
-# The script verifies the shasum and the version itself; it will not try to
-# install anything.
+# The script verifies the Zig version and the built dylib itself; it will not
+# try to install anything.
 #
 # SDK, and a second trap
 # ======================
@@ -49,7 +49,7 @@
 # assumes.
 #
 # Overridable env:
-#   ZIG              path to a zig 0.15.x binary (required)
+#   ZIG              path to a zig 0.16.0 binary (required)
 #   OPENTUI_SRC      existing opentui checkout to reuse (default: clone it)
 #   OPENTUI_VERSION  tag to build (default: read from opencode's package.json)
 #   OPENTUI_REPO     clone URL
@@ -83,7 +83,7 @@ ZIG="${ZIG:-$(command -v zig || true)}"
 step() { printf "\n=== %s ===\n" "$*"; }
 die() { printf "ERROR: %s\n" "$*" >&2; exit 1; }
 
-[ -n "$ZIG" ] || die "no zig on PATH. Set ZIG=<path to zig 0.15.2> -- see the header of this script."
+[ -n "$ZIG" ] || die "no zig on PATH. Set ZIG=<path to zig 0.16.0> -- see the header of this script."
 [ -x "$ZIG" ] || die "ZIG=$ZIG is not executable"
 
 # ── 1. toolchain ────────────────────────────────────────────────────────────
@@ -91,12 +91,8 @@ step "toolchain"
 zig_ver="$("$ZIG" version)"
 echo "  zig:   $zig_ver  ($ZIG)"
 case "$zig_ver" in
-  0.15.*) echo "  version OK (0.15.x is what opentui's build.zig.zon declares)" ;;
-  0.16.*|0.17.*)
-    die "zig $zig_ver is too new: opentui's build.zig uses Build.Step.Compile
-    .linkSystemLibrary/linkLibCpp and b.modules.put, both removed in 0.16.
-    Use 0.15.2 -- see the header of this script for the download." ;;
-  *) die "unexpected zig version $zig_ver (want 0.15.x)" ;;
+  0.16.0) echo "  version OK (opentui 0.5.14 requires exactly 0.16.0)" ;;
+  *) die "unexpected zig version $zig_ver (want exactly 0.16.0 -- see the header of this script)" ;;
 esac
 command -v "$OBJDUMP" >/dev/null 2>&1 || die "llvm-objdump not found at $OBJDUMP (set OBJDUMP=...)"
 
@@ -125,12 +121,17 @@ step "opentui source"
 OPENTUI_SRC="${OPENTUI_SRC:-$WORK/vendor/opentui}"
 if [ -d "$OPENTUI_SRC/.git" ]; then
   echo "  reusing $OPENTUI_SRC"
-  ( cd "$OPENTUI_SRC" && git fetch --depth 1 origin "refs/tags/v$OPENTUI_VERSION:refs/tags/v$OPENTUI_VERSION" 2>/dev/null ) || true
-  ( cd "$OPENTUI_SRC" && git checkout -q "v$OPENTUI_VERSION" )
+  ( cd "$OPENTUI_SRC" && git fetch --depth 1 origin "refs/tags/v$OPENTUI_VERSION:refs/tags/v$OPENTUI_VERSION" >/dev/null 2>&1 ) || true
+  ( cd "$OPENTUI_SRC" && git checkout -q "v$OPENTUI_VERSION^{}" )
 else
   mkdir -p "$(dirname "$OPENTUI_SRC")"
   echo "  cloning $OPENTUI_REPO @ v$OPENTUI_VERSION"
-  git clone -q --depth 1 --branch "v$OPENTUI_VERSION" "$OPENTUI_REPO" "$OPENTUI_SRC"
+  # v0.5.14 is an annotated tag: --branch prints "is not a commit!" even
+  # though checkout succeeds. Fetch the tag ref explicitly and peel it.
+  git clone -q --depth 1 "$OPENTUI_REPO" "$OPENTUI_SRC"
+  git -C "$OPENTUI_SRC" fetch --depth 1 origin \
+    "refs/tags/v$OPENTUI_VERSION:refs/tags/v$OPENTUI_VERSION" >/dev/null 2>&1
+  git -C "$OPENTUI_SRC" checkout -q "v$OPENTUI_VERSION^{}"
 fi
 # Upstream MOVED the Zig package. In 0.4.5 it was packages/core/src/zig; by
 # 0.5.14 it is packages/native. Hard-coding either one silently breaks the other,

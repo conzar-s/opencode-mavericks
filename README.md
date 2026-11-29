@@ -73,7 +73,7 @@ always x86_64/10.9. Building on 10.9 itself is not practical with these pinned
   (`BUN_TOOLCHAIN_RUST` / `BUN_TOOLCHAIN_CARGO`), plus the
   `x86_64-apple-darwin` target
 - Rosetta 2 on Apple Silicon hosts (the build runs x86_64 smoke tests)
-- Zig 0.15.2 to rebuild the OpenTUI dylib (0.16 removed build APIs it needs);
+- Zig 0.16.0 to rebuild the OpenTUI dylib (opentui 0.5.14 requires it);
   the workflow installs it, and the checked-in payload remains a fallback
 - Network access: GitHub, npm, and the phracker SDK release
 
@@ -99,7 +99,7 @@ python3 patches/46-opencode-photon-patch-context.py \
   "opencode-v2/patches/@silvia-odwyer%2Fphoton-node@0.3.4.patch"
 (cd opencode-v2 && bun install --os='*' --cpu='*')
 
-# 2. Rebuild the OpenTUI dylib at the 10.9 floor (needs Zig 0.15.2).
+# 2. Rebuild the OpenTUI dylib at the 10.9 floor (needs Zig 0.16.0).
 #    OPENTUI_SDK is a MODERN SDK used for headers only.
 OPENTUI_SDK="$(xcrun --sdk macosx --show-sdk-path)" \
   OPENCODE_REPO="$PWD/opencode-v2" ./rebuild-libopentui.sh
@@ -119,16 +119,16 @@ OPENTUI_SDK="$(xcrun --sdk macosx --show-sdk-path)" \
 ```
 
 To rebuild the OpenTUI payload from source by hand (typically only if you
-change patch 34), point `ZIG` at a 0.15.x binary:
+change patch 34), point `ZIG` at a 0.16.0 binary:
 
 ```sh
 OPENTUI_SDK="$(xcrun --sdk macosx --show-sdk-path)" \
   OPENCODE_REPO="$PWD/opencode-v2" \
-  ZIG="$PWD/zig-x86_64-macos-0.15.2/zig" ./rebuild-libopentui.sh
+  ZIG="$PWD/zig-x86_64-macos-0.16.0/zig" ./rebuild-libopentui.sh
 # Apple Silicon host (the Zig -Dtarget still selects x86_64):
 OPENTUI_SDK="$(xcrun --sdk macosx --show-sdk-path)" \
   OPENCODE_REPO="$PWD/opencode-v2" \
-  ZIG="$PWD/zig-aarch64-macos-0.15.2/zig" ./rebuild-libopentui.sh
+  ZIG="$PWD/zig-aarch64-macos-0.16.0/zig" ./rebuild-libopentui.sh
 ```
 
 `rebuild-libopentui.sh` deliberately uses a **modern** SDK for headers because

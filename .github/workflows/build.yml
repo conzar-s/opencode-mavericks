@@ -42,7 +42,7 @@ jobs:
       SDK_VERSION: ${{ inputs.sdk_version || '10.9' }}
       SDK_URL: https://github.com/phracker/MacOSX-SDKs/releases/download/11.3/MacOSX${{ inputs.sdk_version || '10.9' }}.sdk.tar.xz
       TARGET_ARCH: "x86_64"
-      ZIG_VERSION: "0.15.2"
+      ZIG_VERSION: "0.16.0"
 
     steps:
       - name: Checkout

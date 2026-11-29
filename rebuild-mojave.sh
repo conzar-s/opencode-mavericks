@@ -752,7 +752,7 @@ else
 
   WARNING: no staged libopentui.dylib -- the TUI will NOT start on 10.9.
     The npm payload declares minos 13.0 and dyld refuses to load it.
-    Run ./rebuild-libopentui.sh (needs zig 0.15.2) to build one, then re-run
+    Run ./rebuild-libopentui.sh (needs zig 0.16.0) to build one, then re-run
     this script. Every non-TUI command is unaffected.
 WARN
 fi
