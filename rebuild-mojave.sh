@@ -297,6 +297,10 @@ fi
 echo "SDK: $MOJAVE_SDK"
 ls "$MOJAVE_SDK" >/dev/null
 
+# WebKit's CMake reads SDKSettings.json unconditionally; the archived 10.9 SDK
+# only ships SDKSettings.plist. Generate the sidecar if it is missing.
+python3 "$SCRIPT_DIR/kit/sdksettings-json.py" "$MOJAVE_SDK" --arch x86_64
+
 # CI supplies x86_64-targeted clang wrappers. Create the same ones for direct
 # local runs so clang++ also force-includes <machine/_types.h>: LLVM 22's libc++
 # expects __darwin_mbstate_t from there before the old SDK's _mbstate_t.h.

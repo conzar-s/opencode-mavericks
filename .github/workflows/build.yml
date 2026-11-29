@@ -90,6 +90,10 @@ jobs:
           curl -fL --retry 3 "$SDK_URL" -o "$RUNNER_TEMP/MacOSX${SDK_VERSION}.sdk.tar.xz"
           tar -xJf "$RUNNER_TEMP/MacOSX${SDK_VERSION}.sdk.tar.xz" -C "$RUNNER_TEMP/sdks"
           test -f "$RUNNER_TEMP/sdks/MacOSX${SDK_VERSION}.sdk/usr/include/stdlib.h"
+          # WebKit CMake wants SDKSettings.json; archived legacy SDKs only have
+          # SDKSettings.plist and no SupportedTargets table.
+          python3 kit/sdksettings-json.py \
+            "$RUNNER_TEMP/sdks/MacOSX${SDK_VERSION}.sdk" --arch x86_64
           echo "SDKROOT=$RUNNER_TEMP/sdks/MacOSX${SDK_VERSION}.sdk" >> "$GITHUB_ENV"
           echo "MOJAVE_SDK=$RUNNER_TEMP/sdks/MacOSX${SDK_VERSION}.sdk" >> "$GITHUB_ENV"
 

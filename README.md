@@ -88,6 +88,10 @@ pass `-include machine/_types.h` to `clang++`. LLVM 22's libc++ includes
 `__darwin_mbstate_t` is defined; this is the same workaround MacPorts carries
 for `llvm-22` on legacy macOS.
 
+WebKit's CMake also expects `SDKSettings.json`, which the archived 10.9 SDK
+does not ship. `kit/sdksettings-json.py` generates a minimal sidecar from
+`SDKSettings.plist` (with x86_64 first) without touching modern SDKs.
+
 All scripts are idempotent and accept environment overrides; paths default to
 directories inside this checkout (`./bun`, `./opencode`, `./opencode-v2`,
 `./vendor/WebKit`). The internal `MOJAVE_*` names are historical identifiers
