@@ -64,8 +64,8 @@ The build can run on a modern Intel **or Apple Silicon** Mac; the output is
 always x86_64/10.9. Building on 10.9 itself is not practical with these pinned
 2026 toolchains. You need:
 
-- `git`, `cmake`, `ninja`, `xz`, `python3`, `zip`, `curl`, and a recent `bun`
-  on `PATH` (used as the build driver)
+- `git`, `cmake`, `ninja`, `xz`, `python3`, `zip`, `curl`, and `bun` on `PATH`
+  (build driver; use `bun@1.4.2`, the version opencode v2 declares)
 - LLVM/Clang 22+ (`BUN_TOOLCHAIN_LLVM`, or Homebrew `llvm@22` at
   `/usr/local/opt/llvm@22` on Intel / `/opt/homebrew/opt/llvm@22` on Apple
   Silicon)
@@ -90,10 +90,13 @@ and still refer to this 10.9 port.
 ### Steps
 
 ```sh
-# 1. Clone the pinned v2 source and install ALL native payload variants.
-#    --os=* --cpu=* is required on Apple Silicon hosts so the x86_64 files exist.
+# 1. Clone the pinned v2 source, correct one malformed upstream patch hunk,
+#    then install ALL native payload variants. --os=* --cpu=* is required on
+#    Apple Silicon hosts so the x86_64 files exist.
 git clone https://github.com/anomalyco/opencode.git opencode-v2
 git -C opencode-v2 checkout --detach 7e42a897bc6dbbba580392d779e47137038bcafb
+python3 patches/46-opencode-photon-patch-context.py \
+  "opencode-v2/patches/@silvia-odwyer%2Fphoton-node@0.3.4.patch"
 (cd opencode-v2 && bun install --os='*' --cpu='*')
 
 # 2. Rebuild the OpenTUI dylib at the 10.9 floor (needs Zig 0.15.2).
