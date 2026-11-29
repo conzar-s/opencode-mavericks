@@ -94,6 +94,42 @@ ZIP_OUT="$WORK/dist/opencode-darwin-x64-mojave-baseline-local.zip"
 step() { printf "\n=== %s ===\n" "$*"; }
 die() { printf "ERROR: %s\n" "$*" >&2; exit 1; }
 
+# Hosted runners can hit GitHub's unauthenticated clone limits. CI supplies a
+# token; use it for all GitHub git traffic and never block on a credential
+# prompt. Local runs without a token simply stay anonymous.
+export GIT_TERMINAL_PROMPT=0
+_GH_TOKEN="${GH_TOKEN:-${GITHUB_TOKEN:-}}"
+if [ -n "$_GH_TOKEN" ]; then
+  _GH_BASIC="$(printf 'x-access-token:%s' "$_GH_TOKEN" | base64 | tr -d '\n')"
+  _GH_CFG_INDEX="${GIT_CONFIG_COUNT:-0}"
+  export GIT_CONFIG_COUNT=$((_GH_CFG_INDEX + 1))
+  export "GIT_CONFIG_KEY_${_GH_CFG_INDEX}=http.https://github.com/.extraheader"
+  export "GIT_CONFIG_VALUE_${_GH_CFG_INDEX}=AUTHORIZATION: basic $_GH_BASIC"
+  unset _GH_BASIC _GH_CFG_INDEX
+fi
+unset _GH_TOKEN
+
+# Fetch one pinned commit with retries. Full clones are unnecessary here (and
+# failed at ~50% in CI); bun's build only reads git HEAD, not tags.
+git_fetch_pinned() {
+  local repo="$1" rev="$2" url="$3" attempt
+  if [ ! -d "$repo/.git" ]; then
+    [ ! -e "$repo" ] || die "$repo exists but isn't a git checkout"
+    mkdir -p "$(dirname "$repo")"
+    git init -q "$repo"
+    git -C "$repo" remote add origin "$url"
+  fi
+  for attempt in 1 2 3; do
+    if git -C "$repo" fetch --depth 1 --no-tags origin "$rev"; then
+      git -C "$repo" checkout --detach --force FETCH_HEAD
+      return 0
+    fi
+    printf 'git fetch of %s failed (attempt %d/3); retrying...\n' "$rev" "$attempt" >&2
+    sleep "$((attempt * 5))"
+  done
+  die "could not fetch $rev from $url after 3 attempts"
+}
+
 # Normalize an overridable dir var a caller may pass RELATIVE (the Tips block
 # shows e.g. BUN_WEBKIT_PATH=./vendor/WebKit): resolve it
 # against $WORK so it works from ANY CWD. This matters because the configure
@@ -179,18 +215,12 @@ echo "macOS target: $MOJAVE_TARGET  (sdk: MacOSX${MOJAVE_SDK_VERSION}.sdk @ $MOJ
 echo "jobs        : $JOBS"
 
 # ───────────────────────────────────────────────────────────────────────────
-# 1. bun source at BUN_REV (full clone: tags matter for the version stamp)
+# 1. bun source at BUN_REV (shallow fetch of the pinned commit, with retries)
 # ───────────────────────────────────────────────────────────────────────────
 step "bun source: $BUN_REPO"
-if [ ! -d "$BUN_REPO/.git" ]; then
-  [ ! -e "$BUN_REPO" ] || die "$BUN_REPO exists but isn't a git checkout"
-  mkdir -p "$(dirname "$BUN_REPO")"
-  echo "cloning oven-sh/bun (full clone; first run only)..."
-  git clone https://github.com/oven-sh/bun.git "$BUN_REPO"
-fi
 if [ "$(git -C "$BUN_REPO" rev-parse HEAD 2>/dev/null || true)" != "$BUN_REV" ]; then
-  git -C "$BUN_REPO" fetch --tags origin
-  git -C "$BUN_REPO" checkout --detach "$BUN_REV"
+  echo "fetching oven-sh/bun @ $BUN_REV (shallow, up to 3 attempts)..."
+  git_fetch_pinned "$BUN_REPO" "$BUN_REV" https://github.com/oven-sh/bun.git
 fi
 git -C "$BUN_REPO" log -1 --oneline
 

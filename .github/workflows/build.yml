@@ -43,6 +43,9 @@ jobs:
       SDK_URL: https://github.com/phracker/MacOSX-SDKs/releases/download/11.3/MacOSX${{ inputs.sdk_version || '10.9' }}.sdk.tar.xz
       TARGET_ARCH: "x86_64"
       ZIG_VERSION: "0.16.0"
+      # Source fetches use the token so a large public clone cannot trip
+      # GitHub's unauthenticated limits on hosted runners.
+      GH_TOKEN: ${{ github.token }}
 
     steps:
       - name: Checkout

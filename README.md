@@ -80,7 +80,10 @@ always x86_64/10.9. Building on 10.9 itself is not practical with these pinned
 - Rosetta 2 on Apple Silicon hosts (the build runs x86_64 smoke tests)
 - Zig 0.16.0 to rebuild the OpenTUI dylib (opentui 0.5.14 requires it);
   the workflow installs it, and the checked-in payload remains a fallback
-- Network access: GitHub, npm, and the phracker SDK release
+- Network access: GitHub, npm, and the phracker SDK release. CI exports
+  `GH_TOKEN` for source fetches; local runs may set `GH_TOKEN` / `GITHUB_TOKEN`
+  if unauthenticated GitHub clones hit rate limits. Pinned bun and opencode
+  commits are fetched shallowly with retries.
 
 `rebuild-mojave.sh` downloads `MacOSX10.9.sdk` from
 [phracker/MacOSX-SDKs](https://github.com/phracker/MacOSX-SDKs) automatically.
