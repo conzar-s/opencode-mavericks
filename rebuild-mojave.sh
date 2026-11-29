@@ -558,6 +558,9 @@ python3 "$PATCHES/56-bun-libarchive-no-at-apis-legacy-sdk.py" \
 # on its gettimeofday fallback instead of hard-importing a 10.10+ symbol.
 python3 "$PATCHES/59-bun-cares-no-clock-gettime-legacy-sdk.py" \
   "$BUN_REPO/scripts/build/deps/cares.ts"
+# BoringSSL selects getentropy() for macOS, but 10.9 does not have it. Register
+# a post-fetch dependency patch that backs it with /dev/urandom on 10.9 only.
+python3 "$PATCHES/64-bun-boringssl-legacy-getentropy.py" "$BUN_REPO"
 python3 "$PATCHES/21-bun-futex-ulock-wait2.py" \
   "$BUN_REPO/src/sys/lib.rs" \
   "$BUN_REPO/src/threading/Futex.rs"

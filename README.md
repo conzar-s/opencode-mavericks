@@ -280,7 +280,7 @@ rebuild-mojave-v2.sh           builds the v2 deliverable and runs G1-G7
 rebuild-libopentui.sh          rebuilds the OpenTUI dylib for 10.9
 build-icu-mojave.sh            builds static ICU 74.2
 build-bisect-kit.sh            assembles mojave-bisect-kit.tar.gz
-patches/                       idempotent, self-verifying source patches (00-63), plus vendored Recaulk shims in patches/recaulk/
+patches/                       idempotent, self-verifying source patches (00-64), plus vendored Recaulk shims in patches/recaulk/
 kit/retag-minos.py             lowers load-command floors on payload copies
 kit/                           gates and target-side test scripts
 selftest/                      diagnostic instruments
@@ -321,7 +321,9 @@ installs Recaulk's MIT-licensed `os/log.h` shim and disabled-logging C entry
 points into WTF, since the 10.9 SDK has no unified-logging headers at all; and
 63 replaces 10.12+'s `clock_gettime(CLOCK_THREAD_CPUTIME_ID)` with Mach
 `thread_basic_info` and 10.10+'s `mkostemp` with `mkstemp` + `FD_CLOEXEC` in
-WTF's POSIX helpers, so those files compile without new hard imports on 10.9.
+WTF's POSIX helpers; and 64 registers a post-fetch BoringSSL patch that backs
+its macOS `getentropy()` assumption with `/dev/urandom` on 10.9. Neither adds
+a hard post-10.9 import.
 
 ## Historical hashes (Mojave 10.14 artefacts, not the 10.9 release)
 
