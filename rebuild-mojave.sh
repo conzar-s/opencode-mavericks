@@ -421,6 +421,11 @@ python3 "$PATCHES/58-webkit-no-phys-footprint-legacy-sdk.py" \
   "$WK/Source/WTF/wtf/AvailableMemory.cpp" \
   "$WK/Source/WTF/wtf/cocoa/MemoryFootprintCocoa.cpp" \
   "$WK/Source/WTF/wtf/cocoa/MemoryPressureHandlerCocoa.mm"
+# WTF's wall clock used clock_gettime/CLOCK_REALTIME, and three now() methods
+# used the 10.12+ continuous/approximate Mach clocks. Use gettimeofday and
+# mach_absolute_time below those SDK floors; modern targets stay unchanged.
+python3 "$PATCHES/60-webkit-current-time-legacy-clocks.py" \
+  "$WK/Source/WTF/wtf/CurrentTime.cpp"
 # JSCOnly defaults ENABLE_API_TESTS=ON on non-Windows → gtest+TestWebKitAPI in
 # the graph, and both trip bun's release-build <iostream> ban. bun links none
 # of the test targets, so force the option off (see the patch docstring).
@@ -532,6 +537,11 @@ python3 "$PATCHES/50-bun-rust-host-toolchain.py" \
 # target; on 10.9 that is an undeclared function and a hard dyld import.
 python3 "$PATCHES/56-bun-libarchive-no-at-apis-legacy-sdk.py" \
   "$BUN_REPO/scripts/build/deps/libarchive.ts"
+# c-ares also got HAVE_CLOCK_GETTIME_MONOTONIC for every POSIX target. The
+# 10.9 SDK declares neither clock_gettime nor CLOCK_MONOTONIC, so leave c-ares
+# on its gettimeofday fallback instead of hard-importing a 10.10+ symbol.
+python3 "$PATCHES/59-bun-cares-no-clock-gettime-legacy-sdk.py" \
+  "$BUN_REPO/scripts/build/deps/cares.ts"
 python3 "$PATCHES/21-bun-futex-ulock-wait2.py" \
   "$BUN_REPO/src/sys/lib.rs" \
   "$BUN_REPO/src/threading/Futex.rs"

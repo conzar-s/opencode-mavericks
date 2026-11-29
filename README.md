@@ -211,6 +211,17 @@ MacPorts also offers a [`MacOSX10.9.sdk`](https://ports.macports.org/port/MacOSX
 port, but its restrictive/no-mirror license makes the phracker tarball the
 simpler default.
 
+[Recaulk](https://github.com/Wowfunhappy/Mavericks-Porting-Resources) is a
+more complete *target-side* compatibility layer: static/dylib backfills for
+functions 10.9's libSystem lacks, including `clock_gettime`, spawn chdir
+actions and `preadv`/`pwritev`. It is useful for running host-built software on
+a real 10.9 machine, but this build does not link it: the embedded runtime must
+stay self-contained, and the gates reject hard imports of the APIs it
+backfills. Where a vendored dependency hits one of those APIs, the port keeps a
+direct in-tree fallback (patches 56, 59 and 60 are recent examples). Recaulk
+could be shipped as an opt-in part of the target-side kit later; it does not
+replace the 10.9 SDK or the cross-build wrappers.
+
 ## Gates
 
 Every gate fails closed and is exercised against a known-bad control before it
@@ -261,7 +272,7 @@ rebuild-mojave-v2.sh           builds the v2 deliverable and runs G1-G7
 rebuild-libopentui.sh          rebuilds the OpenTUI dylib for 10.9
 build-icu-mojave.sh            builds static ICU 74.2
 build-bisect-kit.sh            assembles mojave-bisect-kit.tar.gz
-patches/                       idempotent, self-verifying source patches (00-58)
+patches/                       idempotent, self-verifying source patches (00-60)
 kit/retag-minos.py             lowers load-command floors on payload copies
 kit/                           gates and target-side test scripts
 selftest/                      diagnostic instruments
@@ -290,9 +301,12 @@ descriptor on 10.9; 55 replaces libpas's 10.12-only `os_unfair_lock` with
 `pthread_mutex` and keeps WTF's `ENABLE_UNFAIR_LOCK` probe from re-enabling it;
 56 keeps libarchive on portable path fallbacks instead of 10.10-only `*at`
 APIs; 57 passes the configured x86_64 architecture to `mig`, whose host probe
-otherwise rejects the 10.9 Mach type defs; and 58 replaces the post-10.9
+otherwise rejects the 10.9 Mach type defs; 58 replaces the post-10.9
 `task_vm_info.phys_footprint` field with `resident_size` at WTF's three
-footprint call sites.
+footprint call sites; 59 drops c-ares' `HAVE_CLOCK_GETTIME_MONOTONIC` define for
+10.9 so it uses its `gettimeofday` fallback; and 60 routes WTF's wall clock
+through `gettimeofday` and its continuous/approximate clocks through
+`mach_absolute_time` on 10.9.
 
 ## Historical hashes (Mojave 10.14 artefacts, not the 10.9 release)
 
