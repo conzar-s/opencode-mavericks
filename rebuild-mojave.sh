@@ -411,6 +411,11 @@ python3 "$PATCHES/54-wtf-no-qos-no-commonrandom.py" \
 python3 "$PATCHES/55-webkit-no-os-unfair-lock-legacy-sdk.py" \
   "$WK/Source/bmalloc/libpas/src/libpas/pas_lock.h" \
   "$WK/Source/WTF/wtf/PlatformEnableCocoa.h"
+# Host `mig` preprocesses the 10.9 Mach defs as arm64 on an arm64 runner, but
+# those defs only know i386/x86_64. Pass the configured cross arch explicitly.
+python3 "$PATCHES/57-webkit-mig-x86-64-arch.py" \
+  "$WK/Source/WTF/wtf/PlatformJSCOnly.cmake" \
+  "$WK/Source/WTF/wtf/PlatformCocoa.cmake"
 # JSCOnly defaults ENABLE_API_TESTS=ON on non-Windows → gtest+TestWebKitAPI in
 # the graph, and both trip bun's release-build <iostream> ban. bun links none
 # of the test targets, so force the option off (see the patch docstring).
@@ -518,6 +523,10 @@ python3 "$PATCHES/20-bun-macos-flags.py" "$BUN_REPO/scripts/build/config.ts"
 python3 "$PATCHES/50-bun-rust-host-toolchain.py" \
   "$BUN_REPO/scripts/build/tools.ts" \
   "$BUN_REPO/scripts/build/rust.ts"
+# libarchive's static config.h enabled 10.10-only *at APIs for every POSIX
+# target; on 10.9 that is an undeclared function and a hard dyld import.
+python3 "$PATCHES/56-bun-libarchive-no-at-apis-legacy-sdk.py" \
+  "$BUN_REPO/scripts/build/deps/libarchive.ts"
 python3 "$PATCHES/21-bun-futex-ulock-wait2.py" \
   "$BUN_REPO/src/sys/lib.rs" \
   "$BUN_REPO/src/threading/Futex.rs"
