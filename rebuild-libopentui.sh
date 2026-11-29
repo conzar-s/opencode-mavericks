@@ -286,12 +286,26 @@ if [ -n "$NPM" ]; then
   echo "    $NPM"
   NM="$(dirname "$OBJDUMP")/llvm-nm"
   if [ -x "$NM" ]; then
-    "$NM" -gU "$NPM" 2>/dev/null | awk '{print $3}' | sort -u > /tmp/.otui_vendor.$$
-    "$NM" -gU "$BUILT" 2>/dev/null | awk '{print $3}' | sort -u > /tmp/.otui_new.$$
-    missing="$(comm -23 /tmp/.otui_vendor.$$ /tmp/.otui_new.$$ | wc -l | tr -d ' ')"
-    extra="$(comm -13 /tmp/.otui_vendor.$$ /tmp/.otui_new.$$ | wc -l | tr -d ' ')"
-    echo "    exports vendor=$(wc -l < /tmp/.otui_vendor.$$ | tr -d ' ') rebuilt=$(wc -l < /tmp/.otui_new.$$ | tr -d ' ') missing=$missing extra=$extra"
-    rm -f /tmp/.otui_vendor.$$ /tmp/.otui_new.$$
+    VENDOR_SYMS="${TMPDIR:-/tmp}/.otui_vendor.$$"
+    NEW_SYMS="${TMPDIR:-/tmp}/.otui_new.$$"
+    MISSING_SYMS="${TMPDIR:-/tmp}/.otui_missing.$$"
+    EXTRA_SYMS="${TMPDIR:-/tmp}/.otui_extra.$$"
+    "$NM" -gU "$NPM" 2>/dev/null | awk '{print $3}' | sort -u > "$VENDOR_SYMS"
+    "$NM" -gU "$BUILT" 2>/dev/null | awk '{print $3}' | sort -u > "$NEW_SYMS"
+    comm -23 "$VENDOR_SYMS" "$NEW_SYMS" > "$MISSING_SYMS"
+    comm -13 "$VENDOR_SYMS" "$NEW_SYMS" > "$EXTRA_SYMS"
+    missing="$(wc -l < "$MISSING_SYMS" | tr -d ' ')"
+    extra="$(wc -l < "$EXTRA_SYMS" | tr -d ' ')"
+    echo "    exports vendor=$(wc -l < "$VENDOR_SYMS" | tr -d ' ') rebuilt=$(wc -l < "$NEW_SYMS" | tr -d ' ') missing=$missing extra=$extra"
+    if [ "$missing" -ne 0 ]; then
+      echo "    missing exports:" >&2
+      sed 's/^/      /' "$MISSING_SYMS" >&2
+    fi
+    if [ "$extra" -ne 0 ]; then
+      echo "    extra exports:" >&2
+      sed 's/^/      /' "$EXTRA_SYMS" >&2
+    fi
+    rm -f "$VENDOR_SYMS" "$NEW_SYMS" "$MISSING_SYMS" "$EXTRA_SYMS"
     [ "$missing" -eq 0 ] || die "$missing exports present in the vendor dylib are missing from the rebuild"
     [ "$extra" -eq 0 ] || die "rebuild exports $extra symbols the vendor dylib does not"
     echo "    export parity: PASS"
