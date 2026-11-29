@@ -53,7 +53,10 @@ jobs:
       - name: Install host build tools
         run: |
           set -euo pipefail
-          brew install cmake ninja xz curl wget zip llvm@22 lld@22
+          brew install cmake ninja xz curl wget zip llvm@22 lld@22 nasm
+          # x64 bun builds compile libjpeg-turbo's NASM-syntax SIMD sources.
+          # nasm emits -fmacho64 objects even on the arm64 Homebrew host.
+          nasm -v
           echo "$(brew --prefix llvm@22)/bin" >> "$GITHUB_PATH"
 
       - name: Install Rust nightly with the x86_64 target

@@ -66,8 +66,11 @@ The build can run on a modern Intel **or Apple Silicon** Mac; the output is
 always x86_64/10.9. Building on 10.9 itself is not practical with these pinned
 2026 toolchains. You need:
 
-- `git`, `cmake`, `ninja`, `xz`, `python3`, `zip`, `curl`, and `bun` on `PATH`
-  (build driver; use `bun@1.4.2`, the version opencode v2 declares)
+- `git`, `cmake`, `ninja`, `xz`, `python3`, `nasm`, `zip`, `curl`, and `bun`
+  on `PATH` (build driver; use `bun@1.4.2`, the version opencode v2 declares).
+  `nasm` is required because x64 bun builds compile libjpeg-turbo's SIMD
+  sources; its `-fmacho64` output is valid on both Intel and Apple Silicon
+  hosts.
 - LLVM/Clang 22+ (`BUN_TOOLCHAIN_LLVM`, or Homebrew `llvm@22` at
   `/usr/local/opt/llvm@22` on Intel / `/opt/homebrew/opt/llvm@22` on Apple
   Silicon)

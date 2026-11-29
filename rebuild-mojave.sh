@@ -30,7 +30,7 @@
 # Host requirements (the BUILD machine — see README on why building ON 10.9
 # itself is not feasible with these pinned 2026 toolchains):
 #   - any recent macOS host, including arm64 (the OUTPUT is x86_64/10.9)
-#   - git, cmake, ninja, xz, python3, a recent `bun` on PATH (build driver)
+#   - git, cmake, ninja, xz, python3, nasm, a recent `bun` on PATH (build driver)
 #   - Homebrew llvm@22  (or point BUN_TOOLCHAIN_LLVM at any clang/llvm 22+)
 #   - a Rust nightly toolchain incl. its OWN cargo (rust-toolchain.toml pins
 #     nightly-2026-09-15); the Homebrew stable cargo will NOT work
@@ -163,7 +163,7 @@ check_dyld_safe() {
 
 # ── preflight (host tooling) ───────────────────────────────────────────────
 step "Preflight"
-for tool in git cmake ninja bun python3 xz sysctl; do
+for tool in git cmake ninja bun python3 xz nasm sysctl; do
   command -v "$tool" >/dev/null || die "missing required tool: $tool (install it first)"
 done
 [ -x "$LLVM/bin/clang" ]   || die "no clang at $LLVM/bin/clang (brew install llvm@22, or set BUN_TOOLCHAIN_LLVM)"
