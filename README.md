@@ -34,7 +34,9 @@ OPENCODE_DISABLE_AUTOUPDATE=1
 No local Mac is required. The `Build Mavericks binary` workflow runs on
 `macos-latest` (currently arm64) and cross-compiles x86_64 using clang wrappers
 that inject `--target=x86_64-apple-macosx10.9`, the archived 10.9 SDK, and
-`-mmacosx-version-min=10.9`. Rosetta 2 is installed so the built x86_64 test
+`-mmacosx-version-min=10.9`. Bun is configured with `--arch=x64` so its own
+target flags and dependency source lists agree with those wrappers (otherwise
+it emits `-mcpu=apple-m1`). Rosetta 2 is installed so the built x86_64 test
 binaries can execute during the gates. The workflow also clones the pinned v2
 source, installs every native payload variant, rebuilds OpenTUI at the 10.9
 floor, and retags copies of the remaining payloads before the gates run.

@@ -522,9 +522,24 @@ export BUN_WEBKIT_PATH="$WK"
 export MACOSX_DEPLOYMENT_TARGET="$MOJAVE_TARGET"
 export BUN_MIN_OSX_DEPLOYMENT_TARGET="$MOJAVE_TARGET"
 export BUN_MACOS_ICU_ROOT="$ICU_ROOT"
+# --arch=x64 is essential on an arm64 host: bun derives its target arch from
+# the host by default, which selects ARM source lists and -mcpu=apple-m1 even
+# though the clang wrappers force an x86_64 target. Make bun's own config
+# agree with the wrappers and with patch 38's -march=penryn floor.
 bun scripts/build.ts --profile=release --lto=off --webkit=local \
+  --arch=x64 \
   --osx-deployment-target="$MOJAVE_TARGET" --macos-sdk="$MOJAVE_SDK" \
   --configure-only
+
+# Refuse to compile a hand-edited or stale configuration: anything containing
+# the ARM CPU flag while the wrappers target x86_64 will die in WebKit's CMake
+# try-compile (clang: unsupported option '-mcpu=' for x86_64).
+if grep -Fq -- '-mcpu=apple-m1' build/release/build.ninja; then
+  die "configured build still contains -mcpu=apple-m1; bun must be configured with --arch=x64"
+fi
+if ! grep -Fq -- '-march=penryn' build/release/build.ninja; then
+  die "configured build does not contain -march=penryn; the Penryn ISA floor was lost"
+fi
 
 # WebKit stamps its identity vars (CMAKE_OSX_SYSROOT, PORT, ...) in a
 # `.webkit-config-stamp` OUTSIDE the cmake cache and refuses to proceed when a
