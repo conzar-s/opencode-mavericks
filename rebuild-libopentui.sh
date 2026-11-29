@@ -256,12 +256,21 @@ if bad:
 print("  minos gate: PASS")
 PY
 
-AVX=$("$OBJDUMP" -d --no-show-raw-insn "$BUILT" 2>/dev/null \
-      | grep -cE '^[[:space:]]+[0-9a-f]+:[[:space:]]+v[a-z0-9]+' || true)
+AVX_DUMP="${TMPDIR:-/tmp}/.opentui-disasm.$$"
+"$OBJDUMP" -d --no-show-raw-insn "$BUILT" > "$AVX_DUMP" 2>/dev/null \
+  || die "llvm-objdump failed on $BUILT"
+AVX="$(grep -cE '^[[:space:]]+[0-9a-f]+:[[:space:]]+v[a-z0-9]+' "$AVX_DUMP" || true)"
 echo "  avx:    $AVX"
 if [ "$AVX" -ne 0 ]; then
+  # A bare count is not actionable: name the owning symbols so the next
+  # failure identifies the source file instead of starting a new guess.
+  echo "  avx owners (top 20):" >&2
+  awk '/^[0-9a-f]+ </ { sym=$0 } /^[[:space:]]+[0-9a-f]+:[[:space:]]+v[a-z0-9]+/ { print sym }' "$AVX_DUMP" \
+    | sort | uniq -c | sort -rn | awk 'NR<=20' >&2
+  rm -f "$AVX_DUMP"
   die "$AVX AVX instructions in the rebuilt dylib -- the T9300 would SIGILL"
 fi
+rm -f "$AVX_DUMP"
 echo "  avx gate: PASS"
 
 # Parity against the npm dylib we are replacing. This is what makes the rebuild
