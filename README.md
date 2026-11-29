@@ -280,7 +280,7 @@ rebuild-mojave-v2.sh           builds the v2 deliverable and runs G1-G7
 rebuild-libopentui.sh          rebuilds the OpenTUI dylib for 10.9
 build-icu-mojave.sh            builds static ICU 74.2
 build-bisect-kit.sh            assembles mojave-bisect-kit.tar.gz
-patches/                       idempotent, self-verifying source patches (00-64), plus vendored Recaulk shims in patches/recaulk/
+patches/                       idempotent, self-verifying source patches (00-65), plus vendored Recaulk shims in patches/recaulk/
 kit/retag-minos.py             lowers load-command floors on payload copies
 kit/                           gates and target-side test scripts
 selftest/                      diagnostic instruments
@@ -321,9 +321,12 @@ installs Recaulk's MIT-licensed `os/log.h` shim and disabled-logging C entry
 points into WTF, since the 10.9 SDK has no unified-logging headers at all; and
 63 replaces 10.12+'s `clock_gettime(CLOCK_THREAD_CPUTIME_ID)` with Mach
 `thread_basic_info` and 10.10+'s `mkostemp` with `mkstemp` + `FD_CLOEXEC` in
-WTF's POSIX helpers; and 64 registers a post-fetch BoringSSL patch that backs
-its macOS `getentropy()` assumption with `/dev/urandom` on 10.9. Neither adds
-a hard post-10.9 import.
+WTF's POSIX helpers; 64 registers a post-fetch BoringSSL patch that backs
+its macOS `getentropy()` assumption with `/dev/urandom` on 10.9; and 65
+replaces 10.12+ `os_unfair_lock`/`<os/lock.h>` in Bun's usockets loop and
+Mutex.rs with the existing 4-byte futex/`uint32_t` implementation on 10.9,
+emitting `bun_macos_legacy_lock` from the Rust build. None add a hard
+post-10.9 import.
 
 ## Historical hashes (Mojave 10.14 artefacts, not the 10.9 release)
 

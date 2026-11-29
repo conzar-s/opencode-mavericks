@@ -561,6 +561,13 @@ python3 "$PATCHES/59-bun-cares-no-clock-gettime-legacy-sdk.py" \
 # BoringSSL selects getentropy() for macOS, but 10.9 does not have it. Register
 # a post-fetch dependency patch that backs it with /dev/urandom on 10.9 only.
 python3 "$PATCHES/64-bun-boringssl-legacy-getentropy.py" "$BUN_REPO"
+# os_unfair_lock/<os/lock.h> are 10.12+; on 10.9 use Bun's 4-byte FutexImpl
+# mutex for loop_data.h/Mutex.rs and emit bun_macos_legacy_lock in rust.ts.
+python3 "$PATCHES/65-bun-legacy-apple-unfair-lock.py" \
+  "$BUN_REPO/packages/bun-usockets/src/internal/loop_data.h" \
+  "$BUN_REPO/src/threading/Mutex.rs" \
+  "$BUN_REPO/src/uws_sys/InternalLoopData.rs" \
+  "$BUN_REPO/scripts/build/rust.ts"
 python3 "$PATCHES/21-bun-futex-ulock-wait2.py" \
   "$BUN_REPO/src/sys/lib.rs" \
   "$BUN_REPO/src/threading/Futex.rs"
