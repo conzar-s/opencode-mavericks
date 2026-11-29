@@ -169,6 +169,7 @@ done
 [ -x "$LLVM/bin/clang" ]   || die "no clang at $LLVM/bin/clang (brew install llvm@22, or set BUN_TOOLCHAIN_LLVM)"
 [ -x "$RUST_TL/bin/rustc" ] || die "no rust toolchain at $RUST_TL (install via rustup, or set BUN_TOOLCHAIN_RUST)"
 [ -x "$CARGO" ]            || die "no cargo at $CARGO (must be the rustup NIGHTLY cargo; set BUN_TOOLCHAIN_CARGO)"
+[ -d "$RUST_TL/lib/rustlib/src/rust/library" ] || die "no rust-src at $RUST_TL (run: rustup component add rust-src --toolchain nightly-2026-09-15)"
 [ -d "$PATCHES" ]          || die "patches dir not found at $PATCHES (run script from the port folder)"
 echo "work dir    : $WORK"
 echo "bun         : $BUN_REPO @ $BUN_REV"
@@ -464,6 +465,11 @@ python3 "$PATCHES/23-bun-flags-libcxx-floor.py" \
 # -march=nehalem so a blind census can never report itself as a pass.
 python3 "$PATCHES/38-bun-march-floor-penryn.py" \
   "$BUN_REPO/scripts/build/flags.ts"
+# WebKit's Apple CMake auto-enables two Swift prototype features when host
+# swiftc supports them. JSCOnly does not use either, and arm64 Xcode swiftc
+# cannot load a stdlib for a 10.9 SDK, so turn them off at the source.
+python3 "$PATCHES/49-bun-webkit-no-swift.py" \
+  "$BUN_REPO/scripts/build/deps/webkit.ts"
 python3 "$PATCHES/24-bun-sqlite-consts.py" \
   "$BUN_REPO/src/jsc/bindings/sqlite/lazy_sqlite3.h"
 python3 "$PATCHES/25-bun-darwin-bundled-icu.py" \

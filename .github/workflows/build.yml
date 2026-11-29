@@ -66,6 +66,9 @@ jobs:
             | sh -s -- -y --profile minimal --default-toolchain nightly-2026-09-15
           . "$HOME/.cargo/env"
           rustup target add x86_64-apple-darwin --toolchain nightly-2026-09-15
+          # bun builds libbun_runtime.a with -Zbuild-std, which needs the
+          # rustc sources for the *host* toolchain (arm64 on macos-latest).
+          rustup component add rust-src --toolchain nightly-2026-09-15
           SYSROOT="$(rustc --print sysroot)"
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
           echo "BUN_TOOLCHAIN_RUST=$SYSROOT" >> "$GITHUB_ENV"

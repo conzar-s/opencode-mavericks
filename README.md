@@ -75,8 +75,8 @@ always x86_64/10.9. Building on 10.9 itself is not practical with these pinned
   `/usr/local/opt/llvm@22` on Intel / `/opt/homebrew/opt/llvm@22` on Apple
   Silicon)
 - Rust nightly `nightly-2026-09-15` **with its own cargo**
-  (`BUN_TOOLCHAIN_RUST` / `BUN_TOOLCHAIN_CARGO`), plus the
-  `x86_64-apple-darwin` target
+  (`BUN_TOOLCHAIN_RUST` / `BUN_TOOLCHAIN_CARGO`), the
+  `x86_64-apple-darwin` target, and `rust-src` (bun uses `-Zbuild-std`)
 - Rosetta 2 on Apple Silicon hosts (the build runs x86_64 smoke tests)
 - Zig 0.16.0 to rebuild the OpenTUI dylib (opentui 0.5.14 requires it);
   the workflow installs it, and the checked-in payload remains a fallback
@@ -249,7 +249,7 @@ rebuild-mojave-v2.sh           builds the v2 deliverable and runs G1-G7
 rebuild-libopentui.sh          rebuilds the OpenTUI dylib for 10.9
 build-icu-mojave.sh            builds static ICU 74.2
 build-bisect-kit.sh            assembles mojave-bisect-kit.tar.gz
-patches/                       idempotent, self-verifying source patches (00-45)
+patches/                       idempotent, self-verifying source patches (00-49)
 kit/retag-minos.py             lowers load-command floors on payload copies
 kit/                           gates and target-side test scripts
 selftest/                      diagnostic instruments
@@ -264,7 +264,10 @@ SQLite constants, bundled ICU); 29-33 restore simdutf's scalar fallback for
 pre-SSE4.2 CPUs; 34-36 fix the TUI's native payload floors; 37-44 keep fff, the
 pty helper and their vendored dependencies on Penryn-safe instruction sets;
 10-12 and 35 adapt the OpenCode v2 build and select the embedded SQLite; 45
-names the build `opencode-legacy` in the TUI and adds the rewrite credit.
+names the build `opencode-legacy` in the TUI and adds the rewrite credit; 46-48
+fix vendored patch context and remove AVX from the TUI payloads; and 49 disables
+WebKit's unused Swift prototype features, whose host-swiftc probe cannot work
+against the 10.9 SDK.
 
 ## Historical hashes (Mojave 10.14 artefacts, not the 10.9 release)
 
