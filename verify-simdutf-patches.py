@@ -445,7 +445,12 @@ def main():
                 'int main() { return SimdutfSafe::validate_ascii("ascii", 5) ? 0 : 1; }\n')
             argv = [str(clang), "-std=c++23", "-fno-exceptions",
                     "-fno-rtti", "-O1", "-fsyntax-only"]
-            for d in (BUN_REPO / "src/jsc/bindings",
+            # The isolated TU needs the same <wtf/...> include root bun gets from
+            # its WebKit dependency. Before the build there is no generated
+            # build/release/deps/WebKit tree, so point at the live WebKit source.
+            for d in (t,
+                      WEBKIT / "Source/WTF",
+                      BUN_REPO / "src/jsc/bindings",
                       BUN_REPO / "build/release/deps/WebKit",
                       BUN_REPO / "build/release/deps/WebKit/WTF/Headers"):
                 if d.exists():
