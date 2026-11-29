@@ -120,9 +120,15 @@ jobs:
             ln -sf "$tool" "$WRAP/$name"
           done
           for name in clang clang++; do
+            extra=""
+            # LLVM 22 libc++ includes <sys/_types/_mbstate_t.h> before the
+            # 10.9 SDK's <machine/_types.h>, which defines __darwin_mbstate_t.
+            # MacPorts carries the same fix for llvm-22. C++ only: C has no
+            # libc++ headers and does not need it.
+            [ "$name" = clang++ ] && extra=' -include machine/_types.h'
             printf '%s\n' \
               '#!/bin/sh' \
-              "exec \"$REAL/$name\" --target=x86_64-apple-macosx10.9 -isysroot \"$SDKROOT\" -mmacosx-version-min=10.9 \"\$@\"" \
+              "exec \"$REAL/$name\" --target=x86_64-apple-macosx10.9 -isysroot \"$SDKROOT\" -mmacosx-version-min=10.9$extra \"\$@\"" \
               > "$WRAP/$name"
             chmod +x "$WRAP/$name"
           done

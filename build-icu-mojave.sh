@@ -132,7 +132,15 @@ CXX="${CXX:-$(llvm_tool clang++)}"
 # static archives drag those symbols into the link. Not -fno-rtti: ICU 74
 # itself uses dynamic_cast/typeid (normalizer2.cpp, rbbi.cpp).
 export CFLAGS="-isysroot $MOJAVE_SDK -mmacosx-version-min=$MOJAVE_TARGET -DU_DISABLE_RENAMING=1 -fno-exceptions -O2"
-export CXXFLAGS="$CFLAGS"
+# LLVM 22's libc++ pulls in <sys/_types/_mbstate_t.h> without first including
+# <machine/_types.h>, where the 10.9 SDK defines __darwin_mbstate_t. The CI
+# clang++ wrapper injects this globally; do it here too for direct local runs.
+# Guard on the header so other SDK versions are unaffected.
+if [ -f "$MOJAVE_SDK/usr/include/machine/_types.h" ]; then
+  export CXXFLAGS="$CFLAGS -include machine/_types.h"
+else
+  export CXXFLAGS="$CFLAGS"
+fi
 export LDFLAGS="-isysroot $MOJAVE_SDK -mmacosx-version-min=$MOJAVE_TARGET"
 
 step "configure ICU"

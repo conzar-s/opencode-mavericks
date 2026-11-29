@@ -82,6 +82,12 @@ always x86_64/10.9. Building on 10.9 itself is not practical with these pinned
 Set `MOJAVE_SDK=/path/to/MacOSX10.9.sdk` to use a pre-extracted SDK (for
 example one installed by MacPorts) and skip the download.
 
+The clang wrappers (created by CI, or by `rebuild-mojave.sh` for local runs)
+pass `-include machine/_types.h` to `clang++`. LLVM 22's libc++ includes
+`sys/_types/_mbstate_t.h` before the old SDK's `machine/_types.h`, where
+`__darwin_mbstate_t` is defined; this is the same workaround MacPorts carries
+for `llvm-22` on legacy macOS.
+
 All scripts are idempotent and accept environment overrides; paths default to
 directories inside this checkout (`./bun`, `./opencode`, `./opencode-v2`,
 `./vendor/WebKit`). The internal `MOJAVE_*` names are historical identifiers

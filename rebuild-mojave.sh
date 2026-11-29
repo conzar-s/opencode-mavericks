@@ -297,6 +297,38 @@ fi
 echo "SDK: $MOJAVE_SDK"
 ls "$MOJAVE_SDK" >/dev/null
 
+# CI supplies x86_64-targeted clang wrappers. Create the same ones for direct
+# local runs so clang++ also force-includes <machine/_types.h>: LLVM 22's libc++
+# expects __darwin_mbstate_t from there before the old SDK's _mbstate_t.h.
+if [ -f "$LLVM/bin/clang" ] \
+   && head -1 "$LLVM/bin/clang" 2>/dev/null | grep -q '^#!/bin/sh$' \
+   && grep -q -- '--target=x86_64-apple-macosx10.9' "$LLVM/bin/clang" 2>/dev/null; then
+  echo "using existing x86_64 clang wrappers: $LLVM"
+else
+  REAL="$LLVM"
+  WRAP_ROOT="$WORK/x86-toolchain"
+  WRAP="$WRAP_ROOT/bin"
+  mkdir -p "$WRAP"
+  for tool in "$REAL"/bin/*; do
+    [ -f "$tool" ] || [ -L "$tool" ] || continue
+    name="$(basename "$tool")"
+    [ "$name" = clang ] && continue
+    [ "$name" = clang++ ] && continue
+    ln -sf "$tool" "$WRAP/$name"
+  done
+  for name in clang clang++; do
+    extra=""
+    [ "$name" = clang++ ] && extra=' -include machine/_types.h'
+    printf '%s\n' \
+      '#!/bin/sh' \
+      "exec \"$REAL/bin/$name\" --target=x86_64-apple-macosx10.9 -isysroot \"$MOJAVE_SDK\" -mmacosx-version-min=10.9$extra \"\$@\"" \
+      > "$WRAP/$name"
+    chmod +x "$WRAP/$name"
+  done
+  LLVM="$WRAP_ROOT"
+  echo "created x86_64 clang wrappers: $LLVM"
+fi
+
 # ───────────────────────────────────────────────────────────────────────────
 # 4. Patch WebKit so no-AVX Darwin x86_64 is supported (the reply-time SIGILL
 #    on AVX-less Macs). patches/00-webkit-avx.py — see its docstring.
@@ -470,7 +502,8 @@ fi
 #     describe, statically with data-in-library, and point bun at it.
 # ───────────────────────────────────────────────────────────────────────────
 step "Build bundled ICU 74.2 (system icucore lacks ICU-72+ symbols)"
-MOJAVE_SDK="$MOJAVE_SDK" "$SCRIPT_DIR/build-icu-mojave.sh" || die "bundled ICU build failed"
+MOJAVE_SDK="$MOJAVE_SDK" BUN_TOOLCHAIN_LLVM="$LLVM" \
+  "$SCRIPT_DIR/build-icu-mojave.sh" || die "bundled ICU build failed"
 ICU_ROOT="$WORK/.icu-74.2"
 
 # ───────────────────────────────────────────────────────────────────────────
