@@ -406,6 +406,11 @@ python3 "$PATCHES/53-webkit-no-qos-class-legacy-sdk.py" \
 python3 "$PATCHES/54-wtf-no-qos-no-commonrandom.py" \
   "$WK/Source/WTF/wtf/PlatformHave.h" \
   "$WK/Source/WTF/wtf/RandomDevice.cpp"
+# os_unfair_lock/<os/lock.h> are 10.12+. Keep libpas on pthread_mutex and
+# stop WTF's feature probe from re-enabling UnfairLock in 10.9 builds.
+python3 "$PATCHES/55-webkit-no-os-unfair-lock-legacy-sdk.py" \
+  "$WK/Source/bmalloc/libpas/src/libpas/pas_lock.h" \
+  "$WK/Source/WTF/wtf/PlatformEnableCocoa.h"
 # JSCOnly defaults ENABLE_API_TESTS=ON on non-Windows → gtest+TestWebKitAPI in
 # the graph, and both trip bun's release-build <iostream> ban. bun links none
 # of the test targets, so force the option off (see the patch docstring).

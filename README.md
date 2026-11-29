@@ -261,7 +261,7 @@ rebuild-mojave-v2.sh           builds the v2 deliverable and runs G1-G7
 rebuild-libopentui.sh          rebuilds the OpenTUI dylib for 10.9
 build-icu-mojave.sh            builds static ICU 74.2
 build-bisect-kit.sh            assembles mojave-bisect-kit.tar.gz
-patches/                       idempotent, self-verifying source patches (00-54)
+patches/                       idempotent, self-verifying source patches (00-55)
 kit/retag-minos.py             lowers load-command floors on payload copies
 kit/                           gates and target-side test scripts
 selftest/                      diagnostic instruments
@@ -286,7 +286,8 @@ bmalloc's ARC4 seed through `/dev/urandom` instead of the 10.10-only
 `CCRandomGenerateBytes`; 53 gates `qos_class_t`/`<sys/qos.h>` and the
 scavenger's QoS calls out of the 10.9 path; and 54 disables WTF's
 `HAVE_QOS_CLASSES` feature and gives its random device a local `/dev/urandom`
-descriptor on 10.9.
+descriptor on 10.9; and 55 replaces libpas's 10.12-only `os_unfair_lock` with
+`pthread_mutex` and keeps WTF's `ENABLE_UNFAIR_LOCK` probe from re-enabling it.
 
 ## Historical hashes (Mojave 10.14 artefacts, not the 10.9 release)
 
