@@ -135,6 +135,13 @@ OPENTUI_SDK="$(xcrun --sdk macosx --show-sdk-path)" \
 vendored miniaudio needs newer AudioToolbox declarations. Only the deployment
 target is lowered to 10.9.
 
+The export-parity gate permits one narrow difference: the vendor dylib exports
+four C++ sized/aligned `operator delete` symbols from its newer libc++
+(`__ZdlPvm`, `__ZdlPvmSt11align_val_t`, and the array forms). Zig's libc++ at
+the 10.9 floor does not emit those definitions. Before allowing the difference,
+the script verifies the rebuilt dylib does not import them as undefined symbols;
+any other missing or extra export still fails the gate.
+
 The other native payloads are checked in under `.staged/`. They are the
 certified historical 10.14 set; `rebuild-mojave-v2.sh` copies them to
 `.staged-10.9/` and uses `kit/retag-minos.py` to lower only the load-command

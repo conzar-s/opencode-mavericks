@@ -290,33 +290,71 @@ if [ -n "$NPM" ]; then
     NEW_SYMS="${TMPDIR:-/tmp}/.otui_new.$$"
     MISSING_SYMS="${TMPDIR:-/tmp}/.otui_missing.$$"
     EXTRA_SYMS="${TMPDIR:-/tmp}/.otui_extra.$$"
+    UNDEF_SYMS="${TMPDIR:-/tmp}/.otui_undef.$$"
+    UNDEF_DISPLAY="${TMPDIR:-/tmp}/.otui_undef_display.$$"
+    ALLOW_MISSING="${TMPDIR:-/tmp}/.otui_allow.$$"
+    ALLOWED_MISSING="${TMPDIR:-/tmp}/.otui_allowed.$$"
+    BAD_MISSING="${TMPDIR:-/tmp}/.otui_bad_missing.$$"
+    UNRESOLVED_ALLOWED="${TMPDIR:-/tmp}/.otui_unresolved_allowed.$$"
+
     "$NM" -gU "$NPM" 2>/dev/null | awk '{print $3}' | sort -u > "$VENDOR_SYMS"
     "$NM" -gU "$BUILT" 2>/dev/null | awk '{print $3}' | sort -u > "$NEW_SYMS"
     comm -23 "$VENDOR_SYMS" "$NEW_SYMS" > "$MISSING_SYMS"
     comm -13 "$VENDOR_SYMS" "$NEW_SYMS" > "$EXTRA_SYMS"
+    # A different SDK than the vendor used can bind a symbol that does not exist
+    # on 10.9 (Mavericks). Surface anything system-provided that the SDK used
+    # for headers does not declare, so it gets looked at rather than discovered
+    # as a crash later. Keep the raw (underscore-prefixed) names for comparison.
+    "$NM" -u "$BUILT" 2>/dev/null | awk '{print $NF}' | sort -u > "$UNDEF_SYMS"
+    sed 's/^_//' "$UNDEF_SYMS" > "$UNDEF_DISPLAY"
+
+    # The vendor dylib exports four C++ runtime allocation operators from its
+    # newer libc++ (sized and aligned operator delete). Zig's libc++ at the 10.9
+    # floor does not emit those definitions. They are compiler-runtime ABI, not
+    # OpenTUI API: allow them to be absent ONLY if the rebuilt dylib does not
+    # import them as undefined symbols. Any other missing export still fails.
+    cat > "$ALLOW_MISSING" <<'EOF'
+__ZdaPvm
+__ZdaPvmSt11align_val_t
+__ZdlPvm
+__ZdlPvmSt11align_val_t
+EOF
+    sort -u -o "$ALLOW_MISSING" "$ALLOW_MISSING"
+    comm -12 "$MISSING_SYMS" "$ALLOW_MISSING" > "$ALLOWED_MISSING"
+    comm -23 "$MISSING_SYMS" "$ALLOW_MISSING" > "$BAD_MISSING"
+    comm -12 "$ALLOWED_MISSING" "$UNDEF_SYMS" > "$UNRESOLVED_ALLOWED"
+
     missing="$(wc -l < "$MISSING_SYMS" | tr -d ' ')"
+    allowed="$(wc -l < "$ALLOWED_MISSING" | tr -d ' ')"
+    bad_missing="$(wc -l < "$BAD_MISSING" | tr -d ' ')"
     extra="$(wc -l < "$EXTRA_SYMS" | tr -d ' ')"
-    echo "    exports vendor=$(wc -l < "$VENDOR_SYMS" | tr -d ' ') rebuilt=$(wc -l < "$NEW_SYMS" | tr -d ' ') missing=$missing extra=$extra"
-    if [ "$missing" -ne 0 ]; then
-      echo "    missing exports:" >&2
-      sed 's/^/      /' "$MISSING_SYMS" >&2
+    unresolved="$(wc -l < "$UNRESOLVED_ALLOWED" | tr -d ' ')"
+    echo "    exports vendor=$(wc -l < "$VENDOR_SYMS" | tr -d ' ') rebuilt=$(wc -l < "$NEW_SYMS" | tr -d ' ') missing=$missing (allowed=$allowed unexpected=$bad_missing) extra=$extra"
+    echo "    undefined symbols: $(wc -l < "$UNDEF_DISPLAY" | tr -d ' ')"
+    if [ "$allowed" -ne 0 ]; then
+      echo "    allowlisted C++ runtime exports absent at 10.9:" >&2
+      sed 's/^/      /' "$ALLOWED_MISSING" >&2
+    fi
+    if [ "$bad_missing" -ne 0 ]; then
+      echo "    unexpected missing exports:" >&2
+      sed 's/^/      /' "$BAD_MISSING" >&2
     fi
     if [ "$extra" -ne 0 ]; then
       echo "    extra exports:" >&2
       sed 's/^/      /' "$EXTRA_SYMS" >&2
     fi
-    rm -f "$VENDOR_SYMS" "$NEW_SYMS" "$MISSING_SYMS" "$EXTRA_SYMS"
-    [ "$missing" -eq 0 ] || die "$missing exports present in the vendor dylib are missing from the rebuild"
+    if [ "$unresolved" -ne 0 ]; then
+      echo "    allowlisted symbols imported but not defined:" >&2
+      sed 's/^/      /' "$UNRESOLVED_ALLOWED" >&2
+    fi
+    rm -f "$VENDOR_SYMS" "$NEW_SYMS" "$MISSING_SYMS" "$EXTRA_SYMS" \
+          "$UNDEF_SYMS" "$UNDEF_DISPLAY" "$ALLOW_MISSING" "$ALLOWED_MISSING" \
+          "$BAD_MISSING" "$UNRESOLVED_ALLOWED"
+    [ "$bad_missing" -eq 0 ] || die "$bad_missing unexpected exports present in the vendor dylib are missing from the rebuild"
     [ "$extra" -eq 0 ] || die "rebuild exports $extra symbols the vendor dylib does not"
-    echo "    export parity: PASS"
+    [ "$unresolved" -eq 0 ] || die "$unresolved allowlisted C++ runtime symbols are imported but not defined"
+    echo "    export parity: PASS (C++ runtime allowlist verified not imported)"
   fi
-  # A different SDK than the vendor used can bind a symbol that does not exist
-  # on 10.9 (Mavericks). Surface anything system-provided that the SDK used for
-  # headers does not declare, so it gets looked at rather than discovered as a
-  # crash later.
-  "$NM" -u "$BUILT" 2>/dev/null | awk '{print $NF}' | sed 's/^_//' | sort -u > /tmp/.otui_undef.$$
-  echo "    undefined symbols: $(wc -l < /tmp/.otui_undef.$$ | tr -d ' ')"
-  rm -f /tmp/.otui_undef.$$
 else
   echo "  npm dylib not found under $OPENCODE_REPO -- skipping parity check"
   echo "  (run after an install, or set OPENCODE_REPO, for the export comparison)"
