@@ -44,6 +44,24 @@ RUN="${RUN:-}"
 step() { printf "\n=== %s ===\n" "$*"; }
 die() { printf "ERROR: %s\n" "$*" >&2; exit 1; }
 
+# `make` output is redirected to make.log, and its tail is often just warnings
+# from still-running parallel jobs. Show the FIRST hard errors with context and
+# keep a copy for the CI log artifact, so a failure is diagnosable without a
+# second run.
+icu_fail_log() {
+  local log="$1" name="$2"
+  echo "=== first errors in $log ==="
+  grep -n -B 8 -A 16 -m 4 \
+    -E 'fatal error:|error:|Undefined symbols|ld:|Error [0-9]+' "$log" 2>/dev/null \
+    || echo "(no error pattern found; showing tail only)"
+  echo "=== tail of $log ==="
+  tail -60 "$log" 2>/dev/null || true
+  if [ -n "${RUNNER_TEMP:-}" ] && [ -d "$RUNNER_TEMP" ]; then
+    cp "$log" "$RUNNER_TEMP/icu-$name.log" 2>/dev/null || true
+    echo "saved full log: $RUNNER_TEMP/icu-$name.log"
+  fi
+}
+
 # LLVM lookup for DEFAULTS only. CI sets BUN_TOOLCHAIN_LLVM; otherwise try
 # Intel Homebrew (/usr/local) then Apple Silicon Homebrew (/opt/homebrew),
 # and finally the tool on PATH. Explicit CC/CXX/NM overrides win below.
@@ -121,17 +139,28 @@ step "configure ICU"
 ./configure --enable-static --disable-shared --with-data-packaging=static \
   --disable-renaming --disable-samples --disable-tests --disable-layoutex \
   --prefix="$ICU_OUT" CC="$CC" CXX="$CXX" > configure.log 2>&1 \
-  || { tail -30 configure.log; die "configure failed"; }
+  || { icu_fail_log configure.log configure; die "configure failed"; }
 
 make clean > /dev/null 2>&1 || true
 
 step "make ICU"
-make -j"$(sysctl -n hw.ncpu)" > make.log 2>&1 \
-  || { tail -30 make.log; die "make failed"; }
+# ICU's recursive make has had parallel dependency races on some hosts. Retry
+# serially once: that both removes the race and gives a deterministic log if
+# the failure is a real compile/link error.
+ICU_JOBS="${ICU_JOBS:-$(sysctl -n hw.ncpu)}"
+if ! make -j"$ICU_JOBS" > make.log 2>&1; then
+  icu_fail_log make.log make-parallel
+  echo "ICU parallel make failed; retrying serially to rule out a dependency race"
+  if ! make > make-serial.log 2>&1; then
+    icu_fail_log make-serial.log make-serial
+    die "make failed"
+  fi
+  echo "ICU serial make succeeded (parallel race avoided)"
+fi
 
 step "install ICU"
 make install > install.log 2>&1 \
-  || { tail -30 install.log; die "install failed"; }
+  || { icu_fail_log install.log install; die "install failed"; }
 
 for _a in lib/libicuuc.a lib/libicui18n.a lib/libicudata.a; do
   [ -f "$ICU_OUT/$_a" ] || die "missing expected artifact: $_a"
