@@ -211,16 +211,24 @@ MacPorts also offers a [`MacOSX10.9.sdk`](https://ports.macports.org/port/MacOSX
 port, but its restrictive/no-mirror license makes the phracker tarball the
 simpler default.
 
-[Recaulk](https://github.com/Wowfunhappy/Mavericks-Porting-Resources) is a
-more complete *target-side* compatibility layer: static/dylib backfills for
-functions 10.9's libSystem lacks, including `clock_gettime`, spawn chdir
-actions and `preadv`/`pwritev`. It is useful for running host-built software on
-a real 10.9 machine, but this build does not link it: the embedded runtime must
-stay self-contained, and the gates reject hard imports of the APIs it
-backfills. Where a vendored dependency hits one of those APIs, the port keeps a
-direct in-tree fallback (patches 56, 59 and 60 are recent examples). Recaulk
-could be shipped as an opt-in part of the target-side kit later; it does not
-replace the 10.9 SDK or the cross-build wrappers.
+[Recaulk](https://github.com/Mavergreen/recaulk) (originally from
+[Wowfunhappy's Mavericks porting resources](https://github.com/Wowfunhappy/Mavericks-Porting-Resources))
+is used **heavily** by this port. Huge props to Wowfunhappy and Amitai Schleier
+for building and maintaining the 10.9 compatibility layer that made the missing
+libc/framework surface tractable. Its MIT licence is reproduced in the
+`RECAULK` file at the repository root.
+
+The build vendors the relevant Recaulk headers and C files under
+`patches/recaulk/` — currently the no-op `os/log.h` shim and its five
+disabled-logging entry points, installed by patch 62 — and CI also downloads
+Recaulk's `libRecaulkSystem.dylib` and ships it next to the `opencode` binary
+so the target-side kit has the full binary backfill set available. Recaulk does
+not replace the 10.9 SDK or the cross-build wrappers, and the embedded runtime
+still avoids *hard* imports of the APIs the gates reject: where a vendored
+dependency hits one of those APIs, the port keeps a direct in-tree fallback
+(patches 56, 59 and 60 are recent examples) so the runtime stays self-contained
+and the gates remain meaningful. The Recaulk dylib is an additional compatibility
+tool for real 10.9 machines, not a way to bypass those gates.
 
 ## Gates
 
@@ -272,7 +280,7 @@ rebuild-mojave-v2.sh           builds the v2 deliverable and runs G1-G7
 rebuild-libopentui.sh          rebuilds the OpenTUI dylib for 10.9
 build-icu-mojave.sh            builds static ICU 74.2
 build-bisect-kit.sh            assembles mojave-bisect-kit.tar.gz
-patches/                       idempotent, self-verifying source patches (00-61)
+patches/                       idempotent, self-verifying source patches (00-62), plus vendored Recaulk shims in patches/recaulk/
 kit/retag-minos.py             lowers load-command floors on payload copies
 kit/                           gates and target-side test scripts
 selftest/                      diagnostic instruments
@@ -306,9 +314,11 @@ otherwise rejects the 10.9 Mach type defs; 58 replaces the post-10.9
 footprint call sites; 59 drops c-ares' `HAVE_CLOCK_GETTIME_MONOTONIC` define for
 10.9 so it uses its `gettimeofday` fallback; 60 routes WTF's wall clock
 through `gettimeofday` and its continuous/approximate clocks through
-`mach_absolute_time` on 10.9; and 61 makes WebKit pick its WTF_CPU_* backend
+`mach_absolute_time` on 10.9; 61 makes WebKit pick its WTF_CPU_* backend
 from `CMAKE_OSX_ARCHITECTURES` instead of the arm64 host processor, so the
-offlineasm offset extractor gets the x86_64 backend on `macos-latest`.
+offlineasm offset extractor gets the x86_64 backend on `macos-latest`; and 62
+installs Recaulk's MIT-licensed `os/log.h` shim and disabled-logging C entry
+points into WTF, since the 10.9 SDK has no unified-logging headers at all.
 
 ## Historical hashes (Mojave 10.14 artefacts, not the 10.9 release)
 

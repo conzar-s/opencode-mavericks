@@ -1,0 +1,33 @@
+Recaulk — standard-library backfills and kernel fixes for Mac OS X 10.9
+========================================================================
+
+This port vendors small pieces of Recaulk as in-tree compatibility shims
+(patches/recaulk/) and ships Recaulk's libRecaulkSystem.dylib next to the
+opencode binary. Recaulk is used heavily as the reference and source for the
+10.9 compatibility layer.
+
+Upstream: https://github.com/Mavergreen/recaulk
+Original macOS porting resources: https://github.com/Wowfunhappy/Mavericks-Porting-Resources
+Vendored release: 20261128.1
+
+The following is Recaulk's MIT licence, reproduced verbatim from its LICENSE
+file. The vendored shims keep their upstream copyright notices; MacPorts'
+sources used by Recaulk are fetched at Recaulk build time and keep their own
+licences.
+
+Copyright (c) 2025 Wowfunhappy
+Copyright (c) 2026 Amitai Schleier
+
+Permission to use, copy, modify, and distribute this software for any
+purpose with or without fee is hereby granted, provided that the above
+copyright notice and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+
+MacPorts' sources are fetched at build time, not carried here, and keep their own licences.

@@ -422,6 +422,10 @@ python3 "$PATCHES/57-webkit-mig-x86-64-arch.py" \
 # CMAKE_OSX_ARCHITECTURES value for WTF_CPU_* detection.
 python3 "$PATCHES/61-webkit-offlineasm-target-arch.py" \
   "$WK/Source/cmake/WebKitCommon.cmake"
+# Recaulk (MIT) supplies our os/log.h shim and its disabled-logging C entry
+# points; 10.9's SDK has no unified logging headers at all.
+python3 "$PATCHES/62-recaulk-os-log.py" \
+  "$WK" "$PATCHES"
 # task_vm_info.phys_footprint arrived after 10.9; use resident_size there.
 python3 "$PATCHES/58-webkit-no-phys-footprint-legacy-sdk.py" \
   "$WK/Source/WTF/wtf/AvailableMemory.cpp" \

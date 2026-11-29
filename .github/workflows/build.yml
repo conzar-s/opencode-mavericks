@@ -106,6 +106,23 @@ jobs:
           echo "SDKROOT=$RUNNER_TEMP/sdks/MacOSX${SDK_VERSION}.sdk" >> "$GITHUB_ENV"
           echo "MOJAVE_SDK=$RUNNER_TEMP/sdks/MacOSX${SDK_VERSION}.sdk" >> "$GITHUB_ENV"
 
+      - name: Fetch Recaulk compatibility dylib
+        run: |
+          set -euo pipefail
+          # MIT-licensed 10.9 compatibility layer; see RECAULK. The vendored
+          # headers/C shims are used at build time; the dylib ships beside
+          # opencode so users can also use Recaulk's binary backfills.
+          curl -fL --retry 3 -o "$RUNNER_TEMP/recaulk.pkg" \
+            "https://github.com/Mavergreen/recaulk/releases/download/20261128.1/recaulk-20261128.1.pkg"
+          echo "a55190fc462f56efb0aa767c1b580751ddb1f99e736af7954179afbfb2388434  $RUNNER_TEMP/recaulk.pkg" \
+            | shasum -a 256 -c -
+          pkgutil --expand-full "$RUNNER_TEMP/recaulk.pkg" "$RUNNER_TEMP/recaulk-pkg"
+          DYLIB="$(find "$RUNNER_TEMP/recaulk-pkg" -type f -name libRecaulkSystem.dylib | head -n1)"
+          test -n "$DYLIB"
+          lipo -info "$DYLIB"
+          cp "$DYLIB" "$RUNNER_TEMP/libRecaulkSystem.dylib"
+          echo "RECAULK_DYLIB=$RUNNER_TEMP/libRecaulkSystem.dylib" >> "$GITHUB_ENV"
+
       - name: Install Zig (host arch; x86_64 is selected by -Dtarget)
         run: |
           set -euo pipefail
@@ -205,10 +222,16 @@ jobs:
           file "$BIN"
           vtool -show-build "$BIN"
 
+          # Ship Recaulk's 10.9 compatibility dylib beside opencode (MIT; see
+          # RECAULK). It is x86_64/10.9, same as the binary.
+          test -n "$RECAULK_DYLIB"
+          cp "$RECAULK_DYLIB" "$(dirname "$BIN")/libRecaulkSystem.dylib"
+          file "$(dirname "$BIN")/libRecaulkSystem.dylib"
+
           ZIP_OUT="$RUNNER_TEMP/opencode-mavericks-x86_64.zip"
           DIST_ROOT="$(cd "$BIN/../.." && pwd)"
           (cd "$(dirname "$DIST_ROOT")" && zip -q -r -X "$ZIP_OUT" "$(basename "$DIST_ROOT")")
-          shasum -a 256 "$BIN" "$ZIP_OUT" | tee "$RUNNER_TEMP/sha256.txt"
+          shasum -a 256 "$BIN" "$(dirname "$BIN")/libRecaulkSystem.dylib" "$ZIP_OUT" | tee "$RUNNER_TEMP/sha256.txt"
           echo "ZIP_OUT=$ZIP_OUT" >> "$GITHUB_ENV"
 
       - name: Upload build artifacts
