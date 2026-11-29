@@ -391,6 +391,21 @@ python3 "$PATCHES/01-webkit-sdk105-mach-vm.py" \
 # vm_kernel_page_size on ARM, which the x86_64 build never calls.
 python3 "$PATCHES/51-webkit-no-vm-page-size-header.py" \
   "$WK/Source/bmalloc/bmalloc/VMAllocate.h"
+# CommonCrypto's random API and qos_class_t both arrived after 10.9. Keep
+# bmalloc on its /dev/urandom seed path and drop the optional scavenger QoS
+# calls instead of hard-importing symbols 10.9's dyld cannot resolve.
+python3 "$PATCHES/52-webkit-no-commoncrypto-error-header.py" \
+  "$WK/Source/bmalloc/bmalloc/CryptoRandom.cpp"
+python3 "$PATCHES/53-webkit-no-qos-class-legacy-sdk.py" \
+  "$WK/Source/bmalloc/bmalloc/bmalloc.h" \
+  "$WK/Source/bmalloc/bmalloc/bmalloc.cpp" \
+  "$WK/Source/bmalloc/libpas/src/libpas/pas_scavenger.h" \
+  "$WK/Source/bmalloc/libpas/src/libpas/pas_scavenger.c"
+# WTF enables HAVE_QOS_CLASSES for all COCOA and calls CCRandomGenerateBytes
+# on all Darwin builds; both are 10.10+ APIs. Keep their portable fallbacks.
+python3 "$PATCHES/54-wtf-no-qos-no-commonrandom.py" \
+  "$WK/Source/WTF/wtf/PlatformHave.h" \
+  "$WK/Source/WTF/wtf/RandomDevice.cpp"
 # JSCOnly defaults ENABLE_API_TESTS=ON on non-Windows → gtest+TestWebKitAPI in
 # the graph, and both trip bun's release-build <iostream> ban. bun links none
 # of the test targets, so force the option off (see the patch docstring).

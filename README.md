@@ -199,7 +199,13 @@ sudo port install legacy-support
 
 It is **not** required for the main path, and it does not replace the 10.9 SDK.
 It also cannot fix Bun's private `__ulock_*` imports or libc++ deployment
-issues; those are handled by patch 21 and the SDK/toolchain settings above.
+issues; those are handled by patch 21 and the SDK/toolchain settings above. Its
+`CommonRandom.h` wrapper is the direct precedent for patch 52, but its
+prebuilt library is host-architecture (arm64 on `macos-latest`) and needs an
+explicit insecure-CCRANDOM opt-in, so the build applies the `/dev/urandom`
+fallback directly to WebKit's bmalloc and WTF call sites (patches 52 and 54)
+instead. MacPorts does not ship `CommonCryptoError.h`, `qos_class_t`, or
+`<sys/qos.h>` for 10.9; patches 53 and 54 gate those separately.
 
 MacPorts also offers a [`MacOSX10.9.sdk`](https://ports.macports.org/port/MacOSX10.9.sdk/details)
 port, but its restrictive/no-mirror license makes the phracker tarball the
@@ -255,7 +261,7 @@ rebuild-mojave-v2.sh           builds the v2 deliverable and runs G1-G7
 rebuild-libopentui.sh          rebuilds the OpenTUI dylib for 10.9
 build-icu-mojave.sh            builds static ICU 74.2
 build-bisect-kit.sh            assembles mojave-bisect-kit.tar.gz
-patches/                       idempotent, self-verifying source patches (00-51)
+patches/                       idempotent, self-verifying source patches (00-54)
 kit/retag-minos.py             lowers load-command floors on payload copies
 kit/                           gates and target-side test scripts
 selftest/                      diagnostic instruments
@@ -274,8 +280,13 @@ names the build `opencode-legacy` in the TUI and adds the rewrite credit; 46-48
 fix vendored patch context and remove AVX from the TUI payloads; 49 disables
 WebKit's unused Swift prototype features, whose host-swiftc probe cannot work
 against the 10.9 SDK; 50 keeps Cargo host artifacts on the host compiler (the
-x86_64 wrapper broke arm64 build-script links); and 51 gates WebKit's ARM-only
-`mach/vm_page_size.h` include, which the 10.9 SDK does not ship.
+x86_64 wrapper broke arm64 build-script links); 51 gates WebKit's ARM-only
+`mach/vm_page_size.h` include, which the 10.9 SDK does not ship; 52 routes
+bmalloc's ARC4 seed through `/dev/urandom` instead of the 10.10-only
+`CCRandomGenerateBytes`; 53 gates `qos_class_t`/`<sys/qos.h>` and the
+scavenger's QoS calls out of the 10.9 path; and 54 disables WTF's
+`HAVE_QOS_CLASSES` feature and gives its random device a local `/dev/urandom`
+descriptor on 10.9.
 
 ## Historical hashes (Mojave 10.14 artefacts, not the 10.9 release)
 

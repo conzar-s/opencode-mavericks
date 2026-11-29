@@ -15,6 +15,8 @@ This patch therefore:
     for all three symbols. Leaving even an unused `#[inline] pub` wrapper can
     emit a hard relocation from the Rust staticlib. `UL::bits` is made public
     so the runtime-resolved function pointers can take the packed u32 flags.
+    The `bun.darwin` module's `c_void` import is dropped with the wrappers,
+    because this crate is built with `-D unused-imports`.
 
   * bun/src/threading/Futex.rs — resolves all three symbols with
     `bun_sys::dlsym_with_handle!`, uses wait2 when present (10.12 fallback to
@@ -98,6 +100,26 @@ def patch_lib(path):
         print("ERROR: lib.rs UL::bits anchor not found", file=sys.stderr)
         sys.exit(1)
 
+    # Once the ulock externs/wrappers are gone, c_void is no longer used in
+    # bun.darwin. The crate is built with -D unused-imports, so keep only c_char.
+    # There are other `use core::ffi::{c_char, c_void};` lines in this file;
+    # scope the replacement to the darwin module to avoid touching them.
+    darwin_start = src.find('#[cfg(target_os = "macos")]\npub mod darwin {')
+    darwin_end = src.find('\n#[cfg(not(target_os = "macos"))]\npub mod darwin {}', darwin_start)
+    if darwin_start < 0 or darwin_end < 0:
+        print("ERROR: lib.rs darwin module boundaries not found", file=sys.stderr)
+        sys.exit(1)
+    darwin = src[darwin_start:darwin_end]
+    old_darwin_import = "    use core::ffi::{c_char, c_void};\n"
+    new_darwin_import = "    use core::ffi::c_char;\n"
+    if old_darwin_import in darwin:
+        if darwin.count(old_darwin_import) != 1:
+            print("ERROR: lib.rs expected exactly one darwin c_void import", file=sys.stderr)
+            sys.exit(1)
+        darwin = darwin.replace(old_darwin_import, new_darwin_import, 1)
+        src = src[:darwin_start] + darwin + src[darwin_end:]
+        applied += 1
+
     if LIB_MARKER not in src:
         marker = (
             "    // " + LIB_MARKER + ": all __ulock_* symbols are dlsym-only.\n"
@@ -128,6 +150,13 @@ def patch_lib(path):
         errs.append("UL::bits not public")
     if old_bits in src:
         errs.append("UL::bits still pub(crate)")
+    darwin_start = src.find('#[cfg(target_os = "macos")]\npub mod darwin {')
+    darwin_end = src.find('\n#[cfg(not(target_os = "macos"))]\npub mod darwin {}', darwin_start)
+    darwin = src[darwin_start:darwin_end] if darwin_start >= 0 and darwin_end > darwin_start else ""
+    if new_darwin_import not in darwin:
+        errs.append("darwin import not narrowed to c_char")
+    if "c_void" in darwin:
+        errs.append("darwin still imports/uses c_void")
     if errs:
         print("ERROR: lib.rs — " + "; ".join(errs), file=sys.stderr)
         sys.exit(1)
