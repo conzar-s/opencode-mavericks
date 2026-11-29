@@ -436,6 +436,12 @@ python3 "$PATCHES/58-webkit-no-phys-footprint-legacy-sdk.py" \
 # mach_absolute_time below those SDK floors; modern targets stay unchanged.
 python3 "$PATCHES/60-webkit-current-time-legacy-clocks.py" \
   "$WK/Source/WTF/wtf/CurrentTime.cpp"
+# CPUTimePOSIX used 10.12+'s clock_gettime/CLOCK_THREAD_CPUTIME_ID, and
+# FileSystemPOSIX used 10.10+'s mkostemp. Use Mach thread_basic_info and
+# mkstemp + FD_CLOEXEC on 10.9; modern targets keep the original fast paths.
+python3 "$PATCHES/63-webkit-legacy-posix-thread-cpu-and-mkostemp.py" \
+  "$WK/Source/WTF/wtf/posix/CPUTimePOSIX.cpp" \
+  "$WK/Source/WTF/wtf/posix/FileSystemPOSIX.cpp"
 # JSCOnly defaults ENABLE_API_TESTS=ON on non-Windows → gtest+TestWebKitAPI in
 # the graph, and both trip bun's release-build <iostream> ban. bun links none
 # of the test targets, so force the option off (see the patch docstring).
