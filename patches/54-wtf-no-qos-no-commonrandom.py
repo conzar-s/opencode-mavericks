@@ -14,7 +14,9 @@ that would break the 10.9 cross-build:
 Gate HAVE_QOS_CLASSES on the deployment target (WTF already has a portable QOS
 enum fallback) and reuse a local /dev/urandom descriptor on 10.9. RandomDevice.h
 has no m_fd member on Darwin, so the fallback cannot use the non-Darwin branch
-as-is.
+as-is. The /dev/urandom read loop calls crashUnableToReadFromURandom(), which
+upstream only defines for !OS(DARWIN), so the helper guard must be widened for
+the legacy Darwin path (and the open failure uses its sibling helper).
 
 Idempotent; verifies both files.
 """
@@ -59,6 +61,16 @@ RANDOM_INCLUDE_NEW = """// Mavericks port: 10.10+ APIs. CCRandomGenerateBytes an
 #endif
 """
 
+RANDOM_HELPERS_OLD = """#if !OS(DARWIN) && !OS(FUCHSIA) && OS(UNIX)
+NEVER_INLINE NO_RETURN_DUE_TO_CRASH static void crashUnableToOpenURandom()
+"""
+
+RANDOM_HELPERS_NEW = """// Mavericks port: the 10.9 /dev/urandom fallback below also needs these
+// crash helpers, even though it runs on Darwin.
+#if (!OS(DARWIN) || !WTF_MAVERICKS_HAS_COMMONCRYPTO_RANDOM) && !OS(FUCHSIA) && OS(UNIX)
+NEVER_INLINE NO_RETURN_DUE_TO_CRASH static void crashUnableToOpenURandom()
+"""
+
 RANDOM_BODY_OLD = """#if OS(DARWIN)
     RELEASE_ASSERT(!CCRandomGenerateBytes(buffer.data(), buffer.size()));
 #elif OS(FUCHSIA)
@@ -92,7 +104,8 @@ RANDOM_BODY_NEW = """#if OS(DARWIN) && WTF_MAVERICKS_HAS_COMMONCRYPTO_RANDOM
         do {
             ret = open("/dev/urandom", O_RDONLY, 0);
         } while (ret == -1 && errno == EINTR);
-        RELEASE_ASSERT(ret >= 0);
+        if (ret < 0)
+            crashUnableToOpenURandom();
         urandomFD = ret;
     }
     int readFD = urandomFD;
@@ -121,7 +134,10 @@ INVARIANTS = {
         "#define WTF_MAVERICKS_HAS_COMMONCRYPTO_RANDOM 0",
         "#define WTF_MAVERICKS_HAS_COMMONCRYPTO_RANDOM 1",
         "#if OS(DARWIN) && WTF_MAVERICKS_HAS_COMMONCRYPTO_RANDOM",
+        "#if (!OS(DARWIN) || !WTF_MAVERICKS_HAS_COMMONCRYPTO_RANDOM) && !OS(FUCHSIA) && OS(UNIX)",
         'open("/dev/urandom", O_RDONLY, 0)',
+        "crashUnableToOpenURandom();",
+        "crashUnableToReadFromURandom();",
         "ssize_t currentRead = read(readFD,",
     ),
 }
@@ -157,6 +173,7 @@ def main():
     edits = (
         ("PlatformHave.h", PLATFORM_HAVE_OLD, PLATFORM_HAVE_NEW),
         ("RandomDevice.cpp", RANDOM_INCLUDE_OLD, RANDOM_INCLUDE_NEW),
+        ("RandomDevice.cpp", RANDOM_HELPERS_OLD, RANDOM_HELPERS_NEW),
         ("RandomDevice.cpp", RANDOM_BODY_OLD, RANDOM_BODY_NEW),
     )
     for key, old, new in edits:
@@ -174,7 +191,7 @@ def main():
 
     for key, p in paths.items():
         p.write_text(texts[key], encoding="utf-8")
-    print("patched 2 files: WTF is free of 10.10+ QoS/CommonRandom calls on 10.9")
+    print("patched 2 files: WTF is free of 10.10+ QoS/CommonRandom calls on 10.9 (urandom helpers available)")
     return 0
 
 
