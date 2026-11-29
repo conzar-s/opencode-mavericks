@@ -143,6 +143,11 @@ jobs:
             chmod +x "$WRAP/$name"
           done
           echo "BUN_TOOLCHAIN_LLVM=$WRAP_ROOT" >> "$GITHUB_ENV"
+          # Cargo build scripts / proc-macros are HOST (arm64) binaries even
+          # though the bun target is x86_64. Point them at the unwrapped LLVM
+          # compilers; CC/CXX below stay on the 10.9 wrappers for target C.
+          echo "BUN_HOST_CC=$REAL/clang" >> "$GITHUB_ENV"
+          echo "BUN_HOST_CXX=$REAL/clang++" >> "$GITHUB_ENV"
           echo "CC=$WRAP/clang" >> "$GITHUB_ENV"
           echo "CXX=$WRAP/clang++" >> "$GITHUB_ENV"
           echo "AR=$WRAP/llvm-ar" >> "$GITHUB_ENV"

@@ -91,7 +91,10 @@ The clang wrappers (created by CI, or by `rebuild-mojave.sh` for local runs)
 pass `-include machine/_types.h` to `clang++`. LLVM 22's libc++ includes
 `sys/_types/_mbstate_t.h` before the old SDK's `machine/_types.h`, where
 `__darwin_mbstate_t` is defined; this is the same workaround MacPorts carries
-for `llvm-22` on legacy macOS.
+for `llvm-22` on legacy macOS. Rust build scripts and proc-macros are host
+binaries, so they use the unwrapped LLVM compilers from `BUN_HOST_CC` /
+`BUN_HOST_CXX`; CI sets these automatically, and local runs default them to
+`$BUN_TOOLCHAIN_LLVM/bin/clang{++}` before the wrappers are created.
 
 WebKit's CMake also expects `SDKSettings.json`, which the archived 10.9 SDK
 does not ship. `kit/sdksettings-json.py` generates a minimal sidecar from
@@ -249,7 +252,7 @@ rebuild-mojave-v2.sh           builds the v2 deliverable and runs G1-G7
 rebuild-libopentui.sh          rebuilds the OpenTUI dylib for 10.9
 build-icu-mojave.sh            builds static ICU 74.2
 build-bisect-kit.sh            assembles mojave-bisect-kit.tar.gz
-patches/                       idempotent, self-verifying source patches (00-49)
+patches/                       idempotent, self-verifying source patches (00-51)
 kit/retag-minos.py             lowers load-command floors on payload copies
 kit/                           gates and target-side test scripts
 selftest/                      diagnostic instruments
@@ -265,9 +268,11 @@ pre-SSE4.2 CPUs; 34-36 fix the TUI's native payload floors; 37-44 keep fff, the
 pty helper and their vendored dependencies on Penryn-safe instruction sets;
 10-12 and 35 adapt the OpenCode v2 build and select the embedded SQLite; 45
 names the build `opencode-legacy` in the TUI and adds the rewrite credit; 46-48
-fix vendored patch context and remove AVX from the TUI payloads; and 49 disables
+fix vendored patch context and remove AVX from the TUI payloads; 49 disables
 WebKit's unused Swift prototype features, whose host-swiftc probe cannot work
-against the 10.9 SDK.
+against the 10.9 SDK; 50 keeps Cargo host artifacts on the host compiler (the
+x86_64 wrapper broke arm64 build-script links); and 51 gates WebKit's ARM-only
+`mach/vm_page_size.h` include, which the 10.9 SDK does not ship.
 
 ## Historical hashes (Mojave 10.14 artefacts, not the 10.9 release)
 

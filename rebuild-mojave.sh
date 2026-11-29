@@ -302,6 +302,15 @@ ls "$MOJAVE_SDK" >/dev/null
 # only ships SDKSettings.plist. Generate the sidecar if it is missing.
 python3 "$SCRIPT_DIR/kit/sdksettings-json.py" "$MOJAVE_SDK" --arch x86_64
 
+# Rust build scripts / proc-macros are HOST binaries even in a target build.
+# Keep them on the unwrapped LLVM compilers; CC/CXX/clang++ below are
+# x86_64/10.9 wrappers. CI sets these explicitly; a local run derives them
+# from the real LLVM install before $LLVM is replaced by the wrapper root.
+: "${BUN_HOST_CC:=$LLVM/bin/clang}"
+: "${BUN_HOST_CXX:=$LLVM/bin/clang++}"
+export BUN_HOST_CC BUN_HOST_CXX
+echo "host clang   : $BUN_HOST_CC / $BUN_HOST_CXX"
+
 # CI supplies x86_64-targeted clang wrappers. Create the same ones for direct
 # local runs so clang++ also force-includes <machine/_types.h>: LLVM 22's libc++
 # expects __darwin_mbstate_t from there before the old SDK's _mbstate_t.h.
@@ -348,6 +357,10 @@ python3 "$PATCHES/01-webkit-sdk105-mach-vm.py" \
   "$WK/Source/WTF/wtf/Packed.h" \
   "$WK/Source/WTF/wtf/Platform.h" \
   "$WK/Source/bmalloc/bmalloc/BPlatform.h"
+# <mach/vm_page_size.h> is newer than 10.9. This WebKit uses it only for
+# vm_kernel_page_size on ARM, which the x86_64 build never calls.
+python3 "$PATCHES/51-webkit-no-vm-page-size-header.py" \
+  "$WK/Source/bmalloc/bmalloc/VMAllocate.h"
 # JSCOnly defaults ENABLE_API_TESTS=ON on non-Windows → gtest+TestWebKitAPI in
 # the graph, and both trip bun's release-build <iostream> ban. bun links none
 # of the test targets, so force the option off (see the patch docstring).
@@ -448,8 +461,13 @@ python3 "$PATCHES/37-fff-avx512-cpu-gate.py" "$OPENCODE_REPO/packages/core/src/f
 #     .transcode, decodeURIComponent, TextEncoder/TextDecoder, toWellFormed,
 #     X.509 parsing).
 # ───────────────────────────────────────────────────────────────────────────
-step "Patch bun (Mavericks flags + ISA floor + runtime ulock fallbacks + ICU include + libc++ floor + sqlite + bundled ICU + preadv/pwritev + spawn cwd + simdutf fallback + SimdutfSafe call sites)"
+step "Patch bun (Mavericks flags + host Rust tools + ISA floor + runtime ulock fallbacks + ICU include + libc++ floor + sqlite + bundled ICU + preadv/pwritev + spawn cwd + simdutf fallback + SimdutfSafe call sites)"
 python3 "$PATCHES/20-bun-macos-flags.py" "$BUN_REPO/scripts/build/config.ts"
+# Cargo build scripts and proc-macros are host binaries; on an arm64 runner
+# they must not be linked by the x86_64/10.9 clang wrappers.
+python3 "$PATCHES/50-bun-rust-host-toolchain.py" \
+  "$BUN_REPO/scripts/build/tools.ts" \
+  "$BUN_REPO/scripts/build/rust.ts"
 python3 "$PATCHES/21-bun-futex-ulock-wait2.py" \
   "$BUN_REPO/src/sys/lib.rs" \
   "$BUN_REPO/src/threading/Futex.rs"
