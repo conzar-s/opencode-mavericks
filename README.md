@@ -272,7 +272,7 @@ rebuild-mojave-v2.sh           builds the v2 deliverable and runs G1-G7
 rebuild-libopentui.sh          rebuilds the OpenTUI dylib for 10.9
 build-icu-mojave.sh            builds static ICU 74.2
 build-bisect-kit.sh            assembles mojave-bisect-kit.tar.gz
-patches/                       idempotent, self-verifying source patches (00-60)
+patches/                       idempotent, self-verifying source patches (00-61)
 kit/retag-minos.py             lowers load-command floors on payload copies
 kit/                           gates and target-side test scripts
 selftest/                      diagnostic instruments
@@ -304,9 +304,11 @@ APIs; 57 passes the configured x86_64 architecture to `mig`, whose host probe
 otherwise rejects the 10.9 Mach type defs; 58 replaces the post-10.9
 `task_vm_info.phys_footprint` field with `resident_size` at WTF's three
 footprint call sites; 59 drops c-ares' `HAVE_CLOCK_GETTIME_MONOTONIC` define for
-10.9 so it uses its `gettimeofday` fallback; and 60 routes WTF's wall clock
+10.9 so it uses its `gettimeofday` fallback; 60 routes WTF's wall clock
 through `gettimeofday` and its continuous/approximate clocks through
-`mach_absolute_time` on 10.9.
+`mach_absolute_time` on 10.9; and 61 makes WebKit pick its WTF_CPU_* backend
+from `CMAKE_OSX_ARCHITECTURES` instead of the arm64 host processor, so the
+offlineasm offset extractor gets the x86_64 backend on `macos-latest`.
 
 ## Historical hashes (Mojave 10.14 artefacts, not the 10.9 release)
 

@@ -416,6 +416,12 @@ python3 "$PATCHES/55-webkit-no-os-unfair-lock-legacy-sdk.py" \
 python3 "$PATCHES/57-webkit-mig-x86-64-arch.py" \
   "$WK/Source/WTF/wtf/PlatformJSCOnly.cmake" \
   "$WK/Source/WTF/wtf/PlatformCocoa.cmake"
+# CMAKE_SYSTEM_PROCESSOR is the host (arm64) on macos-latest. WebKit uses it
+# to choose offlineasm's backend, so an x86_64 cross-build asked the offset
+# extractor for ARM64 magic values and aborted. Prefer the explicit single
+# CMAKE_OSX_ARCHITECTURES value for WTF_CPU_* detection.
+python3 "$PATCHES/61-webkit-offlineasm-target-arch.py" \
+  "$WK/Source/cmake/WebKitCommon.cmake"
 # task_vm_info.phys_footprint arrived after 10.9; use resident_size there.
 python3 "$PATCHES/58-webkit-no-phys-footprint-legacy-sdk.py" \
   "$WK/Source/WTF/wtf/AvailableMemory.cpp" \
