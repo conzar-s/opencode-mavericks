@@ -346,9 +346,10 @@ step "Patch opencode (build.ts OPENCODE_BUN_TARGET + nullish-safe sorts + vendor
 OBSRC="$OCP/script/build.ts"
 [ -f "$OBSRC" ] || die "build.ts not found at $OBSRC"
 python3 "$PATCHES/10-opencode-build-target.py" "$OBSRC"
-python3 "$PATCHES/11-opencode-nullish-sort.py" \
-  "$OCP/src/session/system.ts" \
-  "$OPENCODE_REPO/packages/core/src/reference/guidance.ts"
+# Patch 11 resolves its own candidate paths from the repo root because the
+# reference file moved between opencode revisions. Passing individual files
+# here used an older interface and silently broke this stage on v2.
+python3 "$PATCHES/11-opencode-nullish-sort.py" "$OPENCODE_REPO"
 
 # The TUI's two native payloads. opencode embeds them as bunfs assets straight
 # from npm, and both carry load-command floors newer than 10.9:
