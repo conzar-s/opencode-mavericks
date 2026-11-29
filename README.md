@@ -261,7 +261,7 @@ rebuild-mojave-v2.sh           builds the v2 deliverable and runs G1-G7
 rebuild-libopentui.sh          rebuilds the OpenTUI dylib for 10.9
 build-icu-mojave.sh            builds static ICU 74.2
 build-bisect-kit.sh            assembles mojave-bisect-kit.tar.gz
-patches/                       idempotent, self-verifying source patches (00-57)
+patches/                       idempotent, self-verifying source patches (00-58)
 kit/retag-minos.py             lowers load-command floors on payload copies
 kit/                           gates and target-side test scripts
 selftest/                      diagnostic instruments
@@ -289,8 +289,10 @@ scavenger's QoS calls out of the 10.9 path; and 54 disables WTF's
 descriptor on 10.9; 55 replaces libpas's 10.12-only `os_unfair_lock` with
 `pthread_mutex` and keeps WTF's `ENABLE_UNFAIR_LOCK` probe from re-enabling it;
 56 keeps libarchive on portable path fallbacks instead of 10.10-only `*at`
-APIs; and 57 passes the configured x86_64 architecture to `mig`, whose host
-probe otherwise rejects the 10.9 Mach type defs.
+APIs; 57 passes the configured x86_64 architecture to `mig`, whose host probe
+otherwise rejects the 10.9 Mach type defs; and 58 replaces the post-10.9
+`task_vm_info.phys_footprint` field with `resident_size` at WTF's three
+footprint call sites.
 
 ## Historical hashes (Mojave 10.14 artefacts, not the 10.9 release)
 

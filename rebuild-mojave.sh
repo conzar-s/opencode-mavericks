@@ -416,6 +416,11 @@ python3 "$PATCHES/55-webkit-no-os-unfair-lock-legacy-sdk.py" \
 python3 "$PATCHES/57-webkit-mig-x86-64-arch.py" \
   "$WK/Source/WTF/wtf/PlatformJSCOnly.cmake" \
   "$WK/Source/WTF/wtf/PlatformCocoa.cmake"
+# task_vm_info.phys_footprint arrived after 10.9; use resident_size there.
+python3 "$PATCHES/58-webkit-no-phys-footprint-legacy-sdk.py" \
+  "$WK/Source/WTF/wtf/AvailableMemory.cpp" \
+  "$WK/Source/WTF/wtf/cocoa/MemoryFootprintCocoa.cpp" \
+  "$WK/Source/WTF/wtf/cocoa/MemoryPressureHandlerCocoa.mm"
 # JSCOnly defaults ENABLE_API_TESTS=ON on non-Windows → gtest+TestWebKitAPI in
 # the graph, and both trip bun's release-build <iostream> ban. bun links none
 # of the test targets, so force the option off (see the patch docstring).
