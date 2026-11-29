@@ -59,6 +59,28 @@ typedef void* zig_mutex_t;
 #endif
 """
 
+MUTEX_IMPORTS_OLD = """#[cfg(not(any(windows, target_vendor = "apple")))]
+use core::sync::atomic::AtomicU32;
+#[cfg(debug_assertions)]
+use core::sync::atomic::AtomicU64;
+#[cfg(any(debug_assertions, not(any(windows, target_vendor = "apple"))))]
+use core::sync::atomic::Ordering;
+
+#[cfg(not(any(windows, target_vendor = "apple")))]
+use crate::Futex;
+"""
+MUTEX_IMPORTS_NEW = f"""#[cfg(any(not(any(windows, target_vendor = "apple")), all(target_vendor = "apple", {RS_CFG})))]
+use core::sync::atomic::AtomicU32;
+#[cfg(debug_assertions)]
+use core::sync::atomic::AtomicU64;
+#[cfg(any(debug_assertions, not(any(windows, target_vendor = "apple")), all(target_vendor = "apple", {RS_CFG})))]
+use core::sync::atomic::Ordering;
+
+// {MARKER}: FutexImpl needs Futex on 10.9 Apple too.
+#[cfg(any(not(any(windows, target_vendor = "apple")), all(target_vendor = "apple", {RS_CFG})))]
+use crate::Futex;
+"""
+
 MUTEX_ALIAS_OLD = """#[cfg(windows)]
 pub type ReleaseImpl = WindowsImpl;
 #[cfg(target_vendor = "apple")]
@@ -252,6 +274,9 @@ MUTEX_INVARIANTS = (
     MARKER,
     f"#[cfg(all(target_vendor = \"apple\", not({RS_CFG})))]",
     f"#[cfg(any(not(any(windows, target_vendor = \"apple\")), all(target_vendor = \"apple\", {RS_CFG})))]",
+    f"#[cfg(any(debug_assertions, not(any(windows, target_vendor = \"apple\")), all(target_vendor = \"apple\", {RS_CFG})))]",
+    "use core::sync::atomic::AtomicU32;",
+    "use crate::Futex;",
     "pub struct DarwinImpl {",
     "pub struct FutexImpl {",
     "pub type ReleaseImpl = FutexImpl;",
@@ -330,6 +355,7 @@ def main():
     if rc:
         return rc
     rc = patch_file(mutex_path, (
+        (MUTEX_IMPORTS_OLD, MUTEX_IMPORTS_NEW, "FutexImpl imports"),
         (MUTEX_ALIAS_OLD, MUTEX_ALIAS_NEW, "ReleaseImpl alias"),
         (MUTEX_DARWIN_OLD, MUTEX_DARWIN_NEW, "DarwinImpl"),
         (MUTEX_FUTEX_OLD, MUTEX_FUTEX_NEW, "FutexImpl"),
