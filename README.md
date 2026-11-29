@@ -119,7 +119,7 @@ OPENTUI_SDK="$(xcrun --sdk macosx --show-sdk-path)" \
 ```
 
 To rebuild the OpenTUI payload from source by hand (typically only if you
-change patches 34 or 47), point `ZIG` at a 0.16.0 binary:
+change patches 34, 47, or 48), point `ZIG` at a 0.16.0 binary:
 
 ```sh
 OPENTUI_SDK="$(xcrun --sdk macosx --show-sdk-path)" \
@@ -143,7 +143,7 @@ the target-side tests are still required.
 
 | File | What it is | Relevant patches |
 |---|---|---|
-| `libopentui-0.5.14.dylib` | TUI renderer; rebuilt at 10.9 without AVX when Zig is available | 34, 35, 47 |
+| `libopentui-0.5.14.dylib` | TUI renderer; rebuilt at 10.9 without AVX when Zig is available | 34, 35, 47, 48 |
 | `libfff_c-0.10.5.dylib` | fuzzy file search, AVX-512 code gated off on Penryn | 37, 41, 42, 43, 44 |
 | `watcher-2.5.1.node` | parcel watcher, deployment tag lowered to 10.9 | 36 |
 | `opencode-pty-0.1.13` | pty helper, floor lowered and no SHA-NI | 39, 40 |

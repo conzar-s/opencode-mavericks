@@ -9,16 +9,16 @@
 # recorded in patches/34 so it does not get re-derived. It is a load-command
 # floor: the libopentui.dylib that opencode embeds carries LC_BUILD_VERSION
 # minos 13.0, and dyld refuses to load that on 10.9 (Mavericks). patch 34
-# lowers that floor; patch 47 removes the libwebp AVX2 path that 0.5.14 would
-# otherwise compile in. The strict gate below still verifies the result rather
-# than assuming it.
+# lowers that floor; patches 47 and 48 remove the libwebp and Wuffs AVX2 paths
+# that 0.5.14 would otherwise compile in. The strict gate below still verifies
+# the result rather than assuming it.
 #
 # Upstream either leaves `x86_64-macos` unpinned (0.4.x, which means Zig's
 # default 13.0 floor) or pins it to 13.0 outright (0.5.14). patch 34 pins
 # both layouts to 10.9.
 #
-# This script clones opentui at the version opencode pins, applies patches 34
-# and 47, builds, and then VERIFIES the result against the npm dylib it
+# This script clones opentui at the version opencode pins, applies patches 34,
+# 47, and 48, builds, and then VERIFIES the result against the npm dylib it
 # replaces. It prints the path to pass to OPENCODE_LIBOPENTUI_OVERRIDE; see
 # patches/35-opencode-libopentui-override.py for the other end of that.
 #
@@ -152,6 +152,7 @@ echo "  layout: $ZIG_PKG"
 step "patch"
 python3 "$PATCHES/34-opentui-macos-target-floor.py" "$BUILD_ZIG"
 python3 "$PATCHES/47-opentui-no-avx.py" "$ZIG_PKG"
+python3 "$PATCHES/48-opentui-wuffs-no-cpu-arch.py" "$ZIG_PKG"
 
 # ── 5. SDK ──────────────────────────────────────────────────────────────────
 step "sdk"
