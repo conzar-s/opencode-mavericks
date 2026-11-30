@@ -571,6 +571,9 @@ python3 "$PATCHES/65-bun-legacy-apple-unfair-lock.py" \
 # IP_RECVTOS/IPV6_RECVTCLASS may be absent from the 10.9 SDK headers.
 python3 "$PATCHES/66-bun-bsd-no-ip-recvtos-legacy-sdk.py" \
   "$BUN_REPO/packages/bun-usockets/src/bsd.c"
+# kevent64 flags and mach_msg voucher field missing from 10.9 SDK.
+python3 "$PATCHES/67-bun-kqueue-legacy-kevent64-flags.py" \
+  "$BUN_REPO/packages/bun-usockets/src/eventing/epoll_kqueue.c"
 python3 "$PATCHES/21-bun-futex-ulock-wait2.py" \
   "$BUN_REPO/src/sys/lib.rs" \
   "$BUN_REPO/src/threading/Futex.rs"

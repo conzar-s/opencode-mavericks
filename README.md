@@ -280,7 +280,7 @@ rebuild-mojave-v2.sh           builds the v2 deliverable and runs G1-G7
 rebuild-libopentui.sh          rebuilds the OpenTUI dylib for 10.9
 build-icu-mojave.sh            builds static ICU 74.2
 build-bisect-kit.sh            assembles mojave-bisect-kit.tar.gz
-patches/                       idempotent, self-verifying source patches (00-66), plus vendored Recaulk shims in patches/recaulk/
+patches/                       idempotent, self-verifying source patches (00-67), plus vendored Recaulk shims in patches/recaulk/
 kit/retag-minos.py             lowers load-command floors on payload copies
 kit/                           gates and target-side test scripts
 selftest/                      diagnostic instruments
@@ -325,9 +325,11 @@ WTF's POSIX helpers; 64 registers a post-fetch BoringSSL patch that backs
 its macOS `getentropy()` assumption with `/dev/urandom` on 10.9; 65
 replaces 10.12+ `os_unfair_lock`/`<os/lock.h>` in Bun's usockets loop and
 Mutex.rs with the existing 4-byte futex/`uint32_t` implementation on 10.9,
-emitting `bun_macos_legacy_lock` from the Rust build; and 66 guards
-`IP_RECVTOS`/`IPV6_RECVTCLASS` ECN sockopts when the 10.9 SDK lacks them.
-None add a hard post-10.9 import.
+emitting `bun_macos_legacy_lock` from the Rust build; 66 guards
+`IP_RECVTOS`/`IPV6_RECVTCLASS` ECN sockopts when the 10.9 SDK lacks them; and
+67 defines missing `KEVENT_FLAG_*` values, uses a zero-timeout immediate drain
+poll, and omits `msgh_voucher_port` for the 10.9 Mach message header. None add
+a hard post-10.9 import.
 
 ## Historical hashes (Mojave 10.14 artefacts, not the 10.9 release)
 
