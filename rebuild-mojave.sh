@@ -568,6 +568,9 @@ python3 "$PATCHES/65-bun-legacy-apple-unfair-lock.py" \
   "$BUN_REPO/src/threading/Mutex.rs" \
   "$BUN_REPO/src/uws_sys/InternalLoopData.rs" \
   "$BUN_REPO/scripts/build/rust.ts"
+# IP_RECVTOS/IPV6_RECVTCLASS may be absent from the 10.9 SDK headers.
+python3 "$PATCHES/66-bun-bsd-no-ip-recvtos-legacy-sdk.py" \
+  "$BUN_REPO/packages/bun-usockets/src/bsd.c"
 python3 "$PATCHES/21-bun-futex-ulock-wait2.py" \
   "$BUN_REPO/src/sys/lib.rs" \
   "$BUN_REPO/src/threading/Futex.rs"
